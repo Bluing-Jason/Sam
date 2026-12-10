@@ -109,3 +109,8 @@ test('network timeouts finish the overview and unlock partial report export',asy
  assert.equal(h.PredictionOverview.loading,false);assert.equal(h.node('predictionExportCsv').disabled,false);
  assert.equal(h.buildStationPrediction(h.dev,NOW).status,'unknown');
 });
+
+test('legacy stations with an unset usable ratio retain the original 90% estimate without config writes',()=>{
+ const h=harness();delete h.dev.batUsableRatio;const before=JSON.stringify(h.dev),r=h.buildStationPrediction(h.dev,NOW);
+ assert.equal(r.pct,100);assert.equal(r.days.length,3);assert.match(r.notes.join(' '),/90%/);assert.equal(JSON.stringify(h.dev),before);assert.equal(h.calls.length,0);
+});

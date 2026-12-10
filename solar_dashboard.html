@@ -7738,7 +7738,7 @@ async function fetchPredictionJson(url) {
   } finally { if(timer!==null)clearTimeout(timer); }
 }
 const PredictionOverview = { pending:null, rows:[], generatedAt:null, loading:false, timer:null, generation:0, filter:'all', query:'' };
-const PREDICTION_METHOD = '電量按電壓範圍估算；無太陽能續航按當前負載。三日情景由香港時間明日起計，先扣除今天餘下時段的平均負載、不計餘下發電，再以近24小時平均發電按預報雲量折減（0%雲=100%、100%雲=20%），逐日扣除平均用電並限制於電池可用容量；屬偏保守日尺度估算，不能判定日內斷電時刻。歷史有效覆蓋不足20小時、資料過期或缺失時不提供三日電量結論。日照時數不是峰值日照時數。';
+const PREDICTION_METHOD = '電量按電壓範圍估算；無太陽能續航按當前負載。三日情景由香港時間明日起計，先扣除今天餘下時段的平均負載、不計餘下發電，再以近24小時平均發電按預報雲量折減（0%雲=100%、100%雲=20%），逐日扣除平均用電並限制於電池可用容量；屬偏保守日尺度估算，不能判定日內斷電時刻。歷史有效覆蓋不足20小時、資料過期或缺失時不提供三日電量結論。未填電池可用比例時沿用原有90%預設，並在站點說明列明。日照時數不是峰值日照時數。';
 function predictionNumber(value) { return typeof value === 'number' && Number.isFinite(value) ? value : null; }
 function predictionValue(value, digits=1, unit='') { return predictionNumber(value) === null ? '—' : value.toLocaleString('zh-HK', {maximumFractionDigits:digits}) + unit; }
 function predictionDate(ts) { return new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Hong_Kong',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(ts)); }
@@ -7763,7 +7763,10 @@ function buildStationPrediction(dev, now=Date.now()) {
     energy:null,days:[],forecast,weatherAt:weatherFresh?cached.fetchedAt:null,lowestPct:null,notes:[],advice:[]};
   if(!fresh) { row.notes.push(dev.enabled===false?'站點已停用，未作供電推算。':'沒有新鮮的在線讀值，舊讀值不作目前供電推算。'); }
   const volts=predictionNumber(reading.batVoltage);
-  const cap=predictionNumber(dev.batCapacityAh), ratio=predictionNumber(dev.batUsableRatio);
+  const cap=predictionNumber(dev.batCapacityAh);
+  const missingRatio=dev.batUsableRatio===undefined||dev.batUsableRatio===null||dev.batUsableRatio==='';
+  const ratio=missingRatio?.9:predictionNumber(dev.batUsableRatio);
+  if(missingRatio)row.notes.push('電池可用比例未設定，暫沿用原有90%預設，請在站點設定確認。');
   const lo=predictionNumber(dev.batVMin), hi=predictionNumber(dev.batVMax);
   const batteryValid=cap>0 && ratio>0 && ratio<=1 && lo!==null && hi>lo && volts>0 && Number.isFinite(cap*ratio*volts);
   if(fresh) {
