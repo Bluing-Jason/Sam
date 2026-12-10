@@ -81,3 +81,7 @@ Use the Intelligent Forecast button or #/predictions for all configured stations
 - Deploy matching bridge.py and solar_dashboard.html only, preserving all existing configuration and data.
 
 Additional regression tests: node --test tests/test_prediction_overview.cjs.
+
+## solar-v1.0.3: Compact station rows
+
+The forecast page now shows one row per station and reuses the dashboard background, table and divider palette. Rows summarize risk, battery, autonomy, charging, tomorrow's weather and three-day estimates. Expand a row for detailed weather and advice. Filtering, automatic refresh and complete exports are retained. Deploy only solar_dashboard.html; no service restart is needed. The bridge remains at 3.7.0.

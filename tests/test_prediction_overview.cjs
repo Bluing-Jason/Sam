@@ -15,7 +15,7 @@ function harness(){
  const context=vm.createContext({document,Date:Clock,location:{hash:'#/predictions'},window:{addEventListener(){},open(){return null}},localStorage:{getItem(){return null}},console,
   setTimeout(){},clearTimeout(){},setInterval(){return 1},clearInterval(){},fetch:async(url,options)=>{calls.push({url,options});return {ok:false,status:503}}});
  vm.runInContext(script,context);
- const api=vm.runInContext('({State,PredictionOverview,buildStationPrediction,buildPredictionSnapshot,predictionCsv,predictionReportHtml,loadPredictionOverview,parseHashRoute,renderAllCards,predictionWeatherDays,updatePredictionOverview,history:_predictionHistoryCache})',context);
+ const api=vm.runInContext('({State,PredictionOverview,buildStationPrediction,buildPredictionSnapshot,predictionCsv,predictionReportHtml,loadPredictionOverview,parseHashRoute,renderAllCards,predictionWeatherDays,updatePredictionOverview,togglePredictionDetails,setPredictionExportMenu,predictionRowMarkup,history:_predictionHistoryCache})',context);
  const dev={id:'station-1',name:'測試站',enabled:true,batVMin:10,batVMax:12,batCapacityAh:100,batUsableRatio:1,batVAlarmLow:10,lat:22.3,lon:114.1};
  api.State.devices=[dev];api.State.data[dev.id]={online:true,failCount:0,lastUpdate:NOW,lastReading:{batVoltage:12,batCurrent:2,loadCurrent:40/12,loadPower:40}};
  api.State.weather[dev.id]={fetchedAt:NOW,forecast:[0,1,2,3].map(i=>({date:'2026-12-'+(10+i),cloud_cover_mean:i===2?100:0,weather_label:i===2?'陰天':'晴',sunshine_hours:i===2?1:8,precipitation_mm:i===2?15:0,temp_min:16,temp_max:22}))};
@@ -113,4 +113,35 @@ test('network timeouts finish the overview and unlock partial report export',asy
 test('legacy stations with an unset usable ratio retain the original 90% estimate without config writes',()=>{
  const h=harness();delete h.dev.batUsableRatio;const before=JSON.stringify(h.dev),r=h.buildStationPrediction(h.dev,NOW);
  assert.equal(r.pct,100);assert.equal(r.days.length,3);assert.match(r.notes.join(' '),/90%/);assert.equal(JSON.stringify(h.dev),before);assert.equal(h.calls.length,0);
+});
+
+test('compact rows expand one station at a time and retain expansion through live refresh',()=>{
+ const h=harness();h.State.devices.push({...h.dev,id:'second',name:'第二站',enabled:false});
+ h.updatePredictionOverview();assert.equal(h.node('predictionCards').innerHTML.includes('class="prediction-expanded"'),false);
+ h.togglePredictionDetails('station-1');assert.equal(h.PredictionOverview.expandedId,'station-1');
+ assert.match(h.node('predictionCards').innerHTML,/供電分析及建議/);
+ h.updatePredictionOverview();assert.equal(h.PredictionOverview.expandedId,'station-1');
+ h.togglePredictionDetails('second');assert.equal(h.PredictionOverview.expandedId,'second');
+ assert.equal((h.node('predictionCards').innerHTML.match(/class="prediction-expanded"/g)||[]).length,1);
+ h.togglePredictionDetails('second');assert.equal(h.PredictionOverview.expandedId,null);
+ assert.equal(h.calls.length,0);
+});
+test('station filtering preserves detail choice and exports remain complete',()=>{
+ const h=harness();h.State.devices.push({...h.dev,id:'second',name:'第二站',enabled:false});
+ h.togglePredictionDetails('station-1');h.PredictionOverview.query='第二站';h.updatePredictionOverview();
+ assert.ok(!h.node('predictionCards').innerHTML.includes('class="prediction-expanded"'));assert.equal(h.PredictionOverview.expandedId,'station-1');
+ assert.match(h.predictionCsv(h.buildPredictionSnapshot(NOW)),/測試站/);
+ h.PredictionOverview.query='';h.updatePredictionOverview();assert.match(h.node('predictionCards').innerHTML,/class="prediction-expanded"/);
+ h.State.devices=[];h.updatePredictionOverview();assert.equal(h.PredictionOverview.expandedId,null);
+ assert.match(h.node('predictionCards').innerHTML,/<tr><td colspan="8"/);assert.equal(h.node('predictionExportToggle').disabled,true);
+});
+test('compact detail labels and weather escape names and preserve missing estimates',()=>{
+ const h=harness();h.dev.name='<img src=x onerror=alert(1)>';h.history[h.dev.id].points=[];
+ const row=h.buildStationPrediction(h.dev,NOW);const markup=h.predictionRowMarkup(row,NOW);
+ assert.ok(!markup.includes('<img src=x'));assert.match(markup,/&lt;img/);assert.match(markup,/aria-expanded="false"/);
+ assert.equal((markup.match(/class="prediction-row /g)||[]).length,1);
+ assert.ok(!markup.includes('class="prediction-card'));assert.match(markup,/<span class="">—<\/span>/);
+ h.setPredictionExportMenu(true);assert.equal(h.node('predictionExportMenu').hidden,false);
+ h.setPredictionExportMenu(false);assert.equal(h.node('predictionExportMenu').hidden,true);
+ assert.equal(h.calls.length,0);
 });

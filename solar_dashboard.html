@@ -2,6 +2,7 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="UTF-8">
+<meta name="solar-ui-version" content="solar-v1.0.3">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TY · 多站太陽能控制中心 V3</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -2903,49 +2904,69 @@ body[data-view="settings"] main { max-width:1440px; padding:28px 24px 40px; }
 @media(max-width:390px) { .sizing-inputs { grid-template-columns:1fr; } }
 
 
-/* All-station intelligent forecast */
-.prediction-page[hidden]{display:none!important}
-.prediction-page{max-width:1480px;margin:0 auto;padding:28px 24px 50px}
-.prediction-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;margin-bottom:22px}
-.prediction-heading h1{font-size:28px;letter-spacing:1px;margin-bottom:8px}
-.prediction-heading p{color:var(--text-1);font-size:13px;line-height:1.8}
-.prediction-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
-.prediction-summary{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:20px 0}
-.prediction-summary>div{padding:18px 20px;border:1px solid var(--line);background:var(--bg-1);border-radius:12px}
-.prediction-summary span{display:block;color:var(--text-1);font-size:12px}
-.prediction-summary strong{display:block;font:32px var(--mono);margin-top:10px}
-.prediction-summary>div:nth-child(2) strong{color:var(--danger)}
-.prediction-summary>div:nth-child(3) strong{color:var(--warn)}
-.prediction-controls{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:24px 0 16px}
-.prediction-controls input,.prediction-controls select{padding:10px 12px;background:var(--bg-1);color:var(--text-0);border:1px solid var(--line-bright);border-radius:7px;max-width:100%}
-.prediction-controls label{display:flex;align-items:center;gap:8px;font-size:12px}
-.prediction-controls p{font-size:12px;color:var(--text-1);margin-left:auto}
-.prediction-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
-.prediction-card{background:var(--bg-1);border:1px solid var(--line);border-top:3px solid var(--line-bright);padding:22px;border-radius:12px;min-width:0}
-.prediction-card.prediction-high{border-top-color:var(--danger)}.prediction-card.prediction-medium{border-top-color:var(--warn)}.prediction-card.prediction-low{border-top-color:var(--battery)}
-.prediction-card header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:18px}
-.prediction-card h2{font-size:19px;overflow-wrap:anywhere}.prediction-card h3{font-size:13px;color:var(--text-1);margin:20px 0 12px}
-.prediction-badge{font-size:12px;white-space:nowrap;padding:5px 8px;border-radius:5px;background:var(--bg-3);color:var(--text-1)}
-.prediction-high .prediction-badge{color:var(--danger)}.prediction-medium .prediction-badge{color:var(--warn)}.prediction-low .prediction-badge{color:var(--battery)}
-.prediction-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:10px 0 18px}
-.prediction-metrics span,.prediction-metrics small{display:block;color:var(--text-1);font-size:11px;line-height:1.7}
-.prediction-metrics b{display:block;font:24px var(--mono);margin:8px 0;color:var(--solar);overflow-wrap:anywhere}
-.prediction-energy{font-size:12px;line-height:1.8;background:var(--bg-2);border-radius:6px;padding:10px 12px}
-.prediction-weather{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.prediction-day{background:var(--bg-2);padding:12px 10px;border-radius:8px;min-width:0;font-size:12px;line-height:1.9}
-.prediction-day>strong{display:block;margin-bottom:6px;color:var(--text-0)}.prediction-day p{color:var(--text-1)}
-.prediction-day>b{display:block;margin-top:6px;color:var(--battery);font-size:11px}.prediction-day>.prediction-warning{color:var(--danger)}
-.prediction-muted{color:var(--text-1);font-size:11px;line-height:1.8;margin-top:8px}
-.prediction-notes{color:var(--text-1);font-size:12px;line-height:1.8;padding-left:18px;margin-top:12px}
-.prediction-advice{border-left:2px solid var(--load);padding:10px 12px;background:var(--bg-2);font-size:12px;line-height:1.8;margin-top:16px}
-.prediction-detail{display:inline-block;margin-top:16px;font-size:12px;color:var(--load)}
-.prediction-method{border:1px solid var(--line);background:var(--bg-1);border-radius:8px;padding:14px 18px;margin:22px 0;color:var(--text-1);font-size:12px;line-height:1.9}
-.prediction-method summary{cursor:pointer;color:var(--text-0)}.prediction-method p{margin-top:10px}
-.prediction-empty{padding:60px 24px;text-align:center;color:var(--text-1);grid-column:1/-1}
-.topbar-actions [aria-current="page"]{border-color:var(--load);color:var(--load)}
-@media(max-width:1000px){.prediction-cards{grid-template-columns:1fr}.prediction-heading{flex-direction:column}.prediction-actions{justify-content:flex-start}}
-@media(max-width:600px){.prediction-page{padding:20px 12px}.prediction-summary{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.prediction-summary>div{padding:12px}.prediction-summary strong{font-size:26px}.prediction-card{padding:16px 12px}.prediction-metrics{gap:8px}.prediction-metrics b{font-size:20px}.prediction-day{padding:10px 6px;font-size:11px}.prediction-heading h1{font-size:24px}.prediction-controls p{margin-left:0}.prediction-card header{flex-wrap:wrap}}
 
+/* All-station intelligent forecast: compact rows, shared dashboard palette */
+.prediction-page[hidden]{display:none!important}
+.prediction-page{max-width:1600px;margin:0 auto;padding:22px 24px 40px}
+.prediction-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:16px}
+.prediction-heading h1{font-size:22px;letter-spacing:1px}
+.prediction-summary{display:flex;align-items:center;gap:20px;flex-wrap:wrap;color:var(--text-1);font-size:12px}
+.prediction-summary strong{font:16px var(--mono);font-weight:600;color:var(--text-0);margin-right:6px}
+.prediction-summary>span:nth-child(2) strong{color:var(--danger)}
+.prediction-summary>span:nth-child(3) strong{color:var(--warn)}
+.prediction-controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.prediction-controls label{display:flex;align-items:center;gap:6px;color:var(--text-1);font-size:12px}
+.prediction-controls input,.prediction-controls select{font:12px var(--body);background:var(--bg-1);color:var(--text-0);border:1px solid var(--line);border-radius:6px;padding:8px 10px;min-height:34px;max-width:100%}
+.prediction-controls input{width:200px}
+.prediction-controls-actions{display:flex;align-items:center;gap:8px;margin-left:auto}
+.prediction-controls-actions button{font-size:12px;padding:7px 12px;min-height:34px;border-radius:6px}
+.prediction-export{position:relative}
+.prediction-export-menu[hidden]{display:none!important}
+.prediction-export-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:20;background:var(--bg-1);border:1px solid var(--line-bright);border-radius:8px;padding:5px;min-width:180px;box-shadow:0 8px 24px rgba(0,0,0,.25)}
+.prediction-export-menu button{display:block;width:100%;text-align:left;border:0}
+.prediction-export-menu button:hover{background:var(--bg-2)}
+.prediction-back{color:var(--text-1);font-size:12px;white-space:nowrap;text-decoration:none}
+.prediction-table-wrap{overflow-x:auto;background:var(--bg-1);border:1px solid var(--line);border-radius:8px}
+.prediction-table{border-collapse:collapse;table-layout:fixed;width:100%;min-width:940px;font-size:13px;font-variant-numeric:tabular-nums}
+.prediction-table thead th{background:var(--bg-2);color:var(--text-1);font-size:11px;font-weight:500;text-align:left;padding:10px 12px;white-space:nowrap}
+.prediction-table td,.prediction-table tbody th{height:58px;padding:9px 12px;border-top:1px solid var(--line);text-align:left;vertical-align:middle}
+.prediction-table tbody th{font-weight:400}
+.prediction-row:hover td,.prediction-row:hover th{background:var(--bg-2)}
+.prediction-station{display:block;font-size:13px;font-weight:600;color:var(--text-0);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:none}
+.prediction-station:hover{color:var(--load)}
+.prediction-table small{display:block;font-size:11px;line-height:1.6;color:var(--text-1);white-space:nowrap}
+.prediction-badge{display:inline-block;font-size:11px;padding:3px 6px;border-radius:4px;background:var(--bg-3);color:var(--text-1);white-space:nowrap}
+.prediction-high .prediction-badge{color:var(--danger);background:color-mix(in srgb,var(--danger) 12%,var(--bg-1))}
+.prediction-medium .prediction-badge{color:var(--warn);background:color-mix(in srgb,var(--warn) 12%,var(--bg-1))}
+.prediction-low .prediction-badge{color:var(--battery);background:color-mix(in srgb,var(--battery) 12%,var(--bg-1))}
+.prediction-number{font:600 14px var(--mono);color:var(--text-0)}
+.prediction-meter{width:64px;height:4px;border-radius:3px;background:var(--bg-3);margin-top:5px;overflow:hidden}
+.prediction-meter span{display:block;height:100%;border-radius:3px;background:var(--battery)}
+.prediction-meter .danger{background:var(--danger)}.prediction-meter .warn{background:var(--warn)}
+.prediction-future{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;text-align:center;font-size:12px;white-space:nowrap}
+.prediction-warning{color:var(--danger)}.prediction-caution{color:var(--warn)}
+.prediction-toggle{background:transparent;border:0;color:var(--text-1);font-size:12px;padding:4px 0;min-height:28px;white-space:nowrap}
+.prediction-toggle[aria-expanded="true"],.prediction-toggle:hover{color:var(--load)}
+.prediction-expanded>td{padding:16px 18px;height:auto;background:var(--bg-2)}
+.prediction-expanded-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,1fr);gap:22px}
+.prediction-weather{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;font-size:12px;line-height:1.8}
+.prediction-day strong{display:block;color:var(--text-0);font-size:12px;margin-bottom:4px}
+.prediction-day p{color:var(--text-1)}
+.prediction-day>b{font-size:11px;display:block;margin-top:4px}
+.prediction-expanded-summary{border-left:2px solid var(--load);padding-left:16px;font-size:12px;line-height:1.8}
+.prediction-expanded-summary h2{font-size:13px;font-weight:500;margin:0 0 6px}
+.prediction-expanded-summary>p{color:var(--text-1)}
+.prediction-advice{font-size:12px;line-height:1.8;margin-top:8px}
+.prediction-notes{font-size:11px;line-height:1.8;color:var(--text-1);padding-left:16px;margin-top:8px}
+.prediction-detail{display:inline-block;color:var(--load);font-size:12px;margin-top:10px}
+.prediction-muted{color:var(--text-1);font-size:11px}
+.prediction-footer{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:11px;color:var(--text-1);margin:10px 0}
+.prediction-method{background:var(--bg-1);border:1px solid var(--line);border-radius:6px;padding:10px 12px;margin-top:14px;color:var(--text-1);font-size:12px;line-height:1.8}
+.prediction-method summary{cursor:pointer;color:var(--text-0)}.prediction-method p{margin-top:8px}
+.prediction-empty{text-align:center!important;height:100px!important;color:var(--text-1);font-size:13px}
+.topbar-actions [aria-current="page"]{border-color:var(--load);color:var(--load)}
+@media(max-width:650px){.prediction-page{padding:18px 12px 28px}.prediction-heading h1{font-size:20px}.prediction-summary{gap:12px}.prediction-controls-actions{margin-left:0;flex-wrap:wrap}.prediction-controls input{width:170px}.prediction-controls-actions button{padding:7px 10px}.prediction-expanded-grid{gap:16px}.prediction-back{display:none}}
+@media(pointer:coarse){.prediction-toggle,.prediction-controls button,.prediction-controls input,.prediction-controls select{min-height:44px}.prediction-controls input{font-size:16px}}
 
 @media(max-width:1180px){.topbar-stats{display:none}}
 @media(max-width:860px){.topbar{height:auto;flex-wrap:wrap;padding:12px;gap:12px}.topbar-actions{margin-left:0;flex-wrap:wrap;gap:6px;width:100%}.topbar-actions button{white-space:nowrap}}
@@ -2987,27 +3008,37 @@ body[data-view="predictions"] main{padding:0;max-width:none}
   <div id="viewDevice" class="view view-device" style="display:none"></div>
 
 
-  <section id="predictionPage" class="view prediction-page" hidden aria-labelledby="predictionTitle">
+
+  <section id="predictionPage" class="view prediction-page" data-layout="compact-rows-v1.0.3" hidden aria-labelledby="predictionTitle">
     <div class="prediction-heading">
-      <div><h1 id="predictionTitle">智能預測 · 全站總覽</h1>
-      <p>一次掌握各站電池續航、未來三日天氣與供電風險。</p>
-      <p id="predictionUpdated" role="status" aria-live="polite">正在準備分析…</p></div>
-      <div class="prediction-actions">
+      <h1 id="predictionTitle">智能預測</h1>
+      <div id="predictionSummary" class="prediction-summary" aria-label="站點風險統計"></div>
+    </div>
+    <div class="prediction-controls">
+      <label>搜尋 <input id="predictionSearch" type="search" placeholder="搜尋站點名稱" autocomplete="off"></label>
+      <label>顯示 <select id="predictionFilter"><option value="all">全部站點</option><option value="high">高風險</option><option value="medium">需留意</option><option value="low">估算風險低</option><option value="offline">離線／過期</option><option value="unknown">資料不足</option><option value="disabled">已停用</option></select></label>
+      <div class="prediction-controls-actions">
         <button id="predictionRefresh" type="button">↻ 更新分析</button>
-        <button id="predictionExportCsv" type="button" disabled>匯出 CSV（Excel）</button>
-        <button id="predictionExportHtml" type="button" disabled>下載完整報告</button>
-        <button id="predictionPrint" type="button" disabled>列印 / PDF</button>
-        <a class="prediction-detail" href="#">← 返回總覽</a>
+        <div class="prediction-export">
+          <button id="predictionExportToggle" type="button" class="primary" aria-expanded="false" aria-controls="predictionExportMenu" disabled>匯出報表 ▾</button>
+          <div id="predictionExportMenu" class="prediction-export-menu" hidden>
+            <button id="predictionExportCsv" type="button" disabled>CSV（Excel）</button>
+            <button id="predictionExportHtml" type="button" disabled>下載完整報告</button>
+            <button id="predictionPrint" type="button" disabled>列印 / PDF</button>
+          </div>
+        </div>
+        <a class="prediction-back" href="#">← 返回總覽</a>
       </div>
     </div>
-    <div id="predictionSummary" class="prediction-summary"></div>
-    <div class="prediction-controls">
-      <label>搜尋站點 <input id="predictionSearch" type="search" placeholder="輸入站點名稱" autocomplete="off"></label>
-      <label>顯示 <select id="predictionFilter"><option value="all">全部站點</option><option value="high">高風險</option><option value="medium">需留意</option><option value="low">估算風險低</option><option value="offline">離線／過期</option><option value="unknown">資料不足</option><option value="disabled">已停用</option></select></label>
-      <p id="predictionResultCount"></p>
+    <div class="prediction-table-wrap">
+      <table class="prediction-table" aria-labelledby="predictionTitle">
+        <colgroup><col style="width:17%"><col style="width:11%"><col style="width:10%"><col style="width:12%"><col style="width:11%"><col style="width:15%"><col style="width:18%"><col style="width:6%"></colgroup>
+        <thead><tr><th scope="col">站點</th><th scope="col">供電風險</th><th scope="col">目前電量</th><th scope="col">無發電續航</th><th scope="col">充滿還需</th><th scope="col">明日天氣</th><th scope="col"><div class="prediction-future"><span>明日電量</span><span>第2日</span><span>第3日</span></div></th><th scope="col">詳情</th></tr></thead>
+        <tbody id="predictionCards"></tbody>
+      </table>
     </div>
-    <div id="predictionCards" class="prediction-cards"></div>
-    <details class="prediction-method"><summary>預測依據與資料說明</summary><p id="predictionMethod"></p><p>天氣來源：Open-Meteo；所有日期及時間以香港時間顯示。點擊「更新分析」會重算即時資料；歷史及天氣分別沿用短期快取。匯出只會下載至你的電腦，不會寄送郵件。</p></details>
+    <div class="prediction-footer"><p id="predictionResultCount"></p><p id="predictionUpdated" role="status" aria-live="polite"></p></div>
+    <details class="prediction-method"><summary>預測依據與資料說明</summary><p id="predictionMethod"></p><p>天氣來源：Open-Meteo；日期及時間以香港時間顯示。歷史及天氣沿用短期快取。展開單列可查看詳細天氣、有效歷史及建議。匯出報表包括全部站點，不會寄送郵件。</p></details>
   </section>
 
   <section id="settingsPage" class="view settings-page" hidden aria-labelledby="settingsPageTitle">
@@ -7737,7 +7768,7 @@ async function fetchPredictionJson(url) {
     return await response.json();
   } finally { if(timer!==null)clearTimeout(timer); }
 }
-const PredictionOverview = { pending:null, rows:[], generatedAt:null, loading:false, timer:null, generation:0, filter:'all', query:'' };
+const PredictionOverview = { pending:null, rows:[], generatedAt:null, loading:false, timer:null, generation:0, filter:'all', query:'', expandedId:null };
 const PREDICTION_METHOD = '電量按電壓範圍估算；無太陽能續航按當前負載。三日情景由香港時間明日起計，先扣除今天餘下時段的平均負載、不計餘下發電，再以近24小時平均發電按預報雲量折減（0%雲=100%、100%雲=20%），逐日扣除平均用電並限制於電池可用容量；屬偏保守日尺度估算，不能判定日內斷電時刻。歷史有效覆蓋不足20小時、資料過期或缺失時不提供三日電量結論。未填電池可用比例時沿用原有90%預設，並在站點說明列明。日照時數不是峰值日照時數。';
 function predictionNumber(value) { return typeof value === 'number' && Number.isFinite(value) ? value : null; }
 function predictionValue(value, digits=1, unit='') { return predictionNumber(value) === null ? '—' : value.toLocaleString('zh-HK', {maximumFractionDigits:digits}) + unit; }
@@ -7854,21 +7885,86 @@ function predictionCardMarkup(row, report=false) {
     '<div class="prediction-advice">'+row.advice.map(escapeHtml).join('<br>')+'</div>'+
     (!report?'<a class="prediction-detail" href="#/device/'+encodeURIComponent(row.id)+'">查看站點詳情 →</a>':'')+'</article>';
 }
+function predictionRowMarkup(row, now=Date.now()) {
+  const dates=[1,2,3].map(offset=>predictionDate(now+offset*86400000));
+  const tomorrow=row.forecast.find(day=>day.date===dates[0]);
+  const encodedId=encodeURIComponent(row.id);
+  const detailId='prediction-detail-'+encodedId;
+  const open=PredictionOverview.expandedId===row.id;
+  const cell=(value)=>'<td>'+value+'</td>';
+  const pct=predictionNumber(row.pct);
+  const meter=pct===null?'':`<div class="prediction-meter" aria-hidden="true"><span class="${pct<25?'danger':pct<50?'warn':'ok'}" style="width:${clamp(pct,0,100)}%"></span></div>`;
+  const charge=row.chargeHours!==null?(row.chargeHours===0?'已達上限':fmtHours(row.chargeHours)):
+    !row.fresh?'—':row.chargeNote==='當前在放電'||row.chargeNote==='當前無充電電流'?'當前未充電':'未能估算';
+  const weather=tomorrow?escapeHtml(tomorrow.weather_label||'未知')+
+    '<small>雲 '+predictionValue(tomorrow.cloud_cover_mean,0,'%')+' · 日照 '+predictionValue(tomorrow.sunshine_hours,1,'h')+'</small>':
+    '<span class="prediction-muted">暫無預報</span>';
+  const future='<div class="prediction-future">'+dates.map(date=>{
+    const day=row.days.find(d=>d.date===date);
+    const value=predictionNumber(day?.pctEnd);
+    return '<span class="'+(value!==null&&value<25?'prediction-warning':value!==null&&value<50?'prediction-caution':'')+'">'+predictionValue(value,0,'%')+'</span>';
+  }).join('')+'</div>';
+  const name='<th scope="row"><a class="prediction-station" href="#/device/'+encodedId+'" title="'+escapeHtml(row.name)+'">'+escapeHtml(row.name)+'</a>'+
+    '<small>'+(!row.enabled?'已停用':!row.fresh?'讀值過期／離線':'最近更新 '+new Intl.DateTimeFormat('zh-HK',{timeZone:'Asia/Hong_Kong',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(row.updatedAt)))+'</small></th>';
+  return '<tr class="prediction-row prediction-'+row.status+'" data-prediction-row="'+encodedId+'">'+name+
+    cell('<span class="prediction-badge">'+escapeHtml(row.statusLabel)+'</span>')+
+    cell('<strong class="prediction-number">'+predictionValue(pct,0,'%')+'</strong>'+meter)+
+    cell(row.autonomy===null?'—':escapeHtml(fmtHours(row.autonomy)))+
+    cell('<span title="'+escapeHtml(row.chargeNote)+'">'+escapeHtml(charge)+'</span>')+
+    cell(weather)+cell(future)+
+    cell('<button type="button" class="prediction-toggle" data-prediction-toggle="'+encodedId+'" aria-expanded="'+open+'" aria-controls="'+detailId+'" aria-label="'+(open?'收合':'展開')+escapeHtml(row.name)+'詳情">'+(open?'收合':'展開')+'</button>')+
+    '</tr>'+(open?'<tr class="prediction-expanded" id="'+detailId+'"><td colspan="8">'+predictionExpandedMarkup(row)+'</td></tr>':'');
+}
+function predictionExpandedMarkup(row) {
+  const energy=row.energy,fullHistory=energy&&energy.sampledHours>=20;
+  return '<div class="prediction-expanded-grid"><div>'+predictionWeatherMarkup(row)+
+    '<p class="prediction-muted">Open-Meteo · 天氣更新 '+escapeHtml(predictionTimestamp(row.weatherAt))+'</p></div>'+
+    '<div class="prediction-expanded-summary"><h2>供電分析及建議</h2><p>電壓 '+predictionValue(row.voltage,2,' V')+' · 電池 '+predictionValue(row.capacityAh,0,' Ah')+'</p>'+
+    '<p>近24h有效歷史 '+predictionValue(energy?.sampledHours,1,' / 24h')+'</p>'+
+    (fullHistory?'<p>估算日發電 '+predictionValue(energy.avgPvW*24,0,' Wh')+' · 日用電 '+predictionValue(energy.avgLoadW*24,0,' Wh')+'</p>':'')+
+    '<div class="prediction-advice">'+row.advice.map(escapeHtml).join('<br>')+'</div>'+
+    (row.notes.length?'<ul class="prediction-notes">'+row.notes.map(note=>'<li>'+escapeHtml(note)+'</li>').join('')+'</ul>':'')+
+    '<a class="prediction-detail" href="#/device/'+encodeURIComponent(row.id)+'">查看站點詳情 →</a></div></div>';
+}
+function togglePredictionDetails(deviceId) {
+  if(!State.devices.some(dev=>dev.id===deviceId))return;
+  PredictionOverview.expandedId=PredictionOverview.expandedId===deviceId?null:deviceId;
+  updatePredictionOverview();
+}
+function setPredictionExportMenu(open) {
+  $('predictionExportMenu').hidden=!open;
+  $('predictionExportToggle').setAttribute('aria-expanded',String(open));
+}
 function updatePredictionOverview() {
   if(parseHashRoute().view!=='predictions')return;
   const snapshot=buildPredictionSnapshot();
   PredictionOverview.rows=snapshot.rows;PredictionOverview.generatedAt=snapshot.generatedAt;
-  const counts={};snapshot.rows.forEach(r=>{counts[r.status]=(counts[r.status]||0)+1;});
-  $('predictionSummary').innerHTML=[['全部站點',snapshot.rows.length],['高風險',counts.high||0],['需留意',counts.medium||0],['離線／停用',(counts.offline||0)+(counts.disabled||0)],['資料不足',counts.unknown||0]]
-    .map(([label,n])=>'<div><span>'+label+'</span><strong>'+n+'</strong></div>').join('');
-  $('predictionUpdated').textContent=(PredictionOverview.loading?'正在更新天氣及歷史… · ':'更新於 ')+predictionTimestamp(snapshot.generatedAt)+' · 每分鐘自動更新';
-  const visible=snapshot.rows.filter(r=>(PredictionOverview.filter==='all'||r.status===PredictionOverview.filter)&&r.name.toLocaleLowerCase().includes(PredictionOverview.query.toLocaleLowerCase()));
-  $('predictionCards').innerHTML=visible.map(r=>predictionCardMarkup(r)).join('')||
-    '<div class="prediction-empty">'+(snapshot.rows.length?'沒有符合條件的站點。':'尚未設定站點，請先到系統設定加入設備。')+'</div>';
-  $('predictionResultCount').textContent='顯示 '+visible.length+' / '+snapshot.rows.length+' 站；報表匯出包括全部站點。';
-  for(const id of ['predictionExportCsv','predictionExportHtml','predictionPrint'])$(id).disabled=PredictionOverview.loading||!snapshot.rows.length;
+  if(PredictionOverview.expandedId!==null&&!snapshot.rows.some(row=>row.id===PredictionOverview.expandedId))PredictionOverview.expandedId=null;
+  const counts={};snapshot.rows.forEach(row=>{counts[row.status]=(counts[row.status]||0)+1;});
+  $('predictionSummary').innerHTML=[['站點',snapshot.rows.length],['高風險',counts.high||0],['需留意',counts.medium||0],['離線／停用',(counts.offline||0)+(counts.disabled||0)],['資料不足',counts.unknown||0]]
+    .map(([label,n])=>'<span><strong>'+n+'</strong>'+label+'</span>').join('');
+  $('predictionUpdated').textContent=(PredictionOverview.loading?'正在更新分析… · ':'更新於 ')+predictionTimestamp(snapshot.generatedAt)+' · 每分鐘更新';
+  const visible=snapshot.rows.filter(row=>(PredictionOverview.filter==='all'||row.status===PredictionOverview.filter)&&row.name.toLocaleLowerCase().includes(PredictionOverview.query.toLocaleLowerCase()));
+  const focusedStation=document.activeElement?.getAttribute?.('data-prediction-toggle');
+  $('predictionCards').innerHTML=visible.map(row=>predictionRowMarkup(row,snapshot.generatedAt)).join('')||
+    '<tr><td colspan="8" class="prediction-empty">'+(snapshot.rows.length?'沒有符合條件的站點。':'尚未設定站點，請先到系統設定加入設備。')+'</td></tr>';
+  if(focusedStation)$('predictionCards').querySelector('[data-prediction-toggle="'+focusedStation+'"]')?.focus({preventScroll:true});
+  $('predictionResultCount').textContent='顯示 '+visible.length+' / '+snapshot.rows.length+' 站 · 報表包括全部站點';
+  for(const id of ['predictionExportCsv','predictionExportHtml','predictionPrint','predictionExportToggle'])$(id).disabled=PredictionOverview.loading||!snapshot.rows.length;
   $('predictionRefresh').disabled=PredictionOverview.loading;
 }
+$('predictionCards').addEventListener('click',event=>{
+  const button=event.target.closest?.('[data-prediction-toggle]');
+  if(button)togglePredictionDetails(decodeURIComponent(button.dataset.predictionToggle));
+});
+$('predictionExportToggle').addEventListener('click',()=>setPredictionExportMenu($('predictionExportMenu').hidden));
+document.addEventListener('click',event=>{
+  if(!event.target.closest?.('.prediction-export'))setPredictionExportMenu(false);
+});
+document.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&!$('predictionExportMenu').hidden){setPredictionExportMenu(false);$('predictionExportToggle').focus();}
+});
+for(const id of ['predictionExportCsv','predictionExportHtml','predictionPrint'])$(id).addEventListener('click',()=>setPredictionExportMenu(false));
 async function loadPredictionOverview() {
   if(PredictionOverview.pending)return PredictionOverview.pending;
   PredictionOverview.loading=true;updatePredictionOverview();

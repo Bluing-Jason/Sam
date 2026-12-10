@@ -81,3 +81,7 @@ PowerShell 執行 Python 測試前可設定 `$env:PYTHONUTF8='1'`，並使用 py
 - 程式更新只需同版 bridge.py 及 solar_dashboard.html。保留既有設定和全部數據。
 
 新增回歸測試：node --test tests/test_prediction_overview.cjs。
+
+## solar-v1.0.3：緊湊逐列介面
+
+智能預測改為每站一列，底色、表格及分隔線沿用主頁原有深藍灰色彩。預設只顯示站點、風險、電量、續航、充滿時間、明日天氣及三日電量；按「展開」查看詳細天氣及建議。篩選、自動更新及完整報表匯出保留。此版僅部署 solar_dashboard.html，無須重啟服務，橋接維持 3.7.0。
