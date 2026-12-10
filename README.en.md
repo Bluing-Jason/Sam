@@ -1,6 +1,6 @@
 # Solar Monitoring Platform
 
-Version 3.6.5. Multi-station monitoring for GE100B solar controllers, with a Python HTTP bridge and a single HTML frontend.
+Version 3.7.0. Multi-station monitoring for GE100B solar controllers, with a Python HTTP bridge and a single HTML frontend.
 
 [繁體中文說明](README.md)
 
@@ -69,3 +69,15 @@ node --test tests/test_settings.cjs tests/test_prediction.cjs tests/test_daily_e
 ```
 
 In PowerShell, set `$env:PYTHONUTF8='1'` before Python tests and use python instead of python3.
+
+## V3.7.0: All-station forecast
+
+Use the Intelligent Forecast button or #/predictions for all configured stations. The page sorts high-risk stations first, supports search/status filters and refreshes analysis every minute.
+
+- Shows voltage-based battery estimates, no-solar autonomy, charging estimates, and three future days of cloud, sunshine duration, rain and temperature.
+- The three-day scenario requires fresh readings, valid battery settings, at least 20 valid hours in the last 24 hours and complete weather data. Available live estimates and weather remain visible when history is insufficient.
+- The conservative scenario first deducts remaining-day average load without crediting remaining-day solar, then discounts historical average generation by forecast cloud cover for three complete Hong Kong calendar days. Stored energy is capped at usable battery capacity. It does not locate outages within a day or guarantee supply.
+- CSV exports include a UTF-8 BOM for Excel. The complete report is a self-contained HTML download. Print / PDF opens the report, whose Print button supports browser Save as PDF. Exports always contain all stations regardless of the current filter; no emails are sent. Reports contain station readings and should be handled accordingly.
+- Deploy matching bridge.py and solar_dashboard.html only, preserving all existing configuration and data.
+
+Additional regression tests: node --test tests/test_prediction_overview.cjs.

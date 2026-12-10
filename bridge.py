@@ -61,7 +61,7 @@ CONFIG = {
     'auth_pass': None,
 }
 
-VERSION = '3.6.5'
+VERSION = '3.7.0'
 HTML_FILE = 'solar_dashboard.html'
 
 # CSV 数据目录(在用户主目录下)

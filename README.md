@@ -1,6 +1,6 @@
 # 太陽能監察平台
 
-版本：3.6.5。GE100B 太陽能控制器的多站點監察平台，使用 Python HTTP 橋接及單一 HTML 前端。
+版本：3.7.0。GE100B 太陽能控制器的多站點監察平台，使用 Python HTTP 橋接及單一 HTML 前端。
 
 [English documentation](README.en.md)
 
@@ -69,3 +69,15 @@ node --test tests/test_settings.cjs tests/test_prediction.cjs tests/test_daily_e
 ```
 
 PowerShell 執行 Python 測試前可設定 `$env:PYTHONUTF8='1'`，並使用 python 代替 python3。
+
+## V3.7.0：全站智能預測
+
+按頂部「⚡ 智能預測」或開啟 #/predictions，可集中查看所有站點。高風險優先排列，支援搜尋及狀態篩選；每分鐘自動更新天氣／歷史分析。
+
+- 顯示電壓估算電量、無太陽能續航、充滿估算，以及未來三日雲量、日照、降雨及溫度。
+- 三日電量情景須有新鮮讀值、有效電池設定、近24小時至少20小時有效歷史及完整天氣。歷史不足時仍提供可用的即時續航與天氣。
+- 情景先扣除今日餘下平均用電、不計餘下發電，再以歷史平均發電按預報雲量保守折減，模擬未來三個完整香港日期；每日期末電量受可用電池容量限制。此估算不能判定日內斷電時刻，不能保證現場供電。
+- 「匯出 CSV（Excel）」下載 UTF-8 CSV；「下載完整報告」下載可離線開啟的 HTML 報告；「列印 / PDF」開啟報告，再使用報告內列印按鈕另存 PDF。報告包含全部站點，與搜尋／篩選無關；不會寄送郵件。報告含站點讀值，請按需要妥善保管。
+- 程式更新只需同版 bridge.py 及 solar_dashboard.html。保留既有設定和全部數據。
+
+新增回歸測試：node --test tests/test_prediction_overview.cjs。
