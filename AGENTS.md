@@ -25,3 +25,12 @@
 - Back up before deployment and replace only the intended program files. Preserve server configuration, `config.json`, `email_config.json`, `.env`, `pv_accum.json`, `data/`, all CSV files and historical data. Never replace these with local files or templates, or delete, clear or recreate historical records.
 - Preserve existing data paths and service startup settings. Configuration and PV accumulation files are stored in the parent of the CSV directory.
 - If a format migration is required, back up and migrate without losing existing settings or history. After deployment, verify service health, program version and access to existing configuration/history. New collection records may be appended; existing records must remain.
+
+## 暫停狀態 / Temporary suspension (2026-12-19)
+
+- 使用者已明確要求暫時停用線上太陽能平台、數據採集及告警，並保留全部設定和歷史數據。平台保持暫停，開機自動啟動已停用。
+- 只有使用者明確要求恢復使用，才可重新啟動或啟用太陽能平台、採集或告警服務。程式維護、更新或部署本身不代表恢復使用。
+- 恢復時沿用保留的現有設定及歷史數據，按私有停用記錄恢復原有服務啟用狀態；不得為恢復服務而用較舊備份覆蓋現有資料。
+- The user explicitly suspended the live solar platform, data collection and alerts while retaining all configuration and history. Automatic startup is disabled.
+- Start or re-enable the platform, collectors or alerts only after an explicit request to resume. Maintenance, updates or deployment alone do not authorize resuming operation.
+- Resume with the retained current settings and history, restoring the original service enablement state from the private shutdown record. Do not overwrite current data with an older backup merely to resume.
