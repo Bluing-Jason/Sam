@@ -26,11 +26,11 @@
 - Preserve existing data paths and service startup settings. Configuration and PV accumulation files are stored in the parent of the CSV directory.
 - If a format migration is required, back up and migrate without losing existing settings or history. After deployment, verify service health, program version and access to existing configuration/history. New collection records may be appended; existing records must remain.
 
-## 暫停狀態 / Temporary suspension (2026-12-19)
+## 運行狀態 / Operating status (2026-12-21)
 
-- 使用者已明確要求暫時停用線上太陽能平台、數據採集及告警，並保留全部設定和歷史數據。平台保持暫停，開機自動啟動已停用。
-- 只有使用者明確要求恢復使用，才可重新啟動或啟用太陽能平台、採集或告警服務。程式維護、更新或部署本身不代表恢復使用。
-- 恢復時沿用保留的現有設定及歷史數據，按私有停用記錄恢復原有服務啟用狀態；不得為恢復服務而用較舊備份覆蓋現有資料。
-- The user explicitly suspended the live solar platform, data collection and alerts while retaining all configuration and history. Automatic startup is disabled.
-- Start or re-enable the platform, collectors or alerts only after an explicit request to resume. Maintenance, updates or deployment alone do not authorize resuming operation.
-- Resume with the retained current settings and history, restoring the original service enablement state from the private shutdown record. Do not overwrite current data with an older backup merely to resume.
+- 使用者於 2026-12-21 明確要求「啟用」。線上太陽能平台、數據採集及原有告警已恢復，開機自動啟動亦已恢復；此要求取代 2026-12-19 的暫停指示。
+- 恢復時已備份並沿用現有設定及歷史數據，沒有以較舊備份覆蓋現有資料。後續更新繼續遵守以上資料保留及 GitHub 同步規則。
+- 如日後使用者再次要求暫停，須保持暫停，直至使用者明確要求恢復；程式維護、更新或部署本身不代表恢復授權。
+- On 2026-12-21 the user explicitly requested activation. The live solar platform, collection, existing alerts and automatic startup have resumed. This supersedes the suspension requested on 2026-12-19.
+- Current settings and history were backed up and retained; no older backup was restored over current data. Continue to follow the data-preservation and GitHub-sync rules above.
+- If the user requests another suspension, keep it suspended until an explicit request to resume. Maintenance, updates or deployment alone do not authorize resuming operation.
