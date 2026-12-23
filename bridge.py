@@ -16,7 +16,7 @@ API:
     POST /api/modbus      — 转发 Modbus 帧
     POST /api/log_save    — 写一行 CSV 数据
     GET  /api/log_list    — 列出所有 CSV 文件
-    GET  /api/log_get      — 读取指定设备的 CSV 数据 (JSON)
+    GET  /api/log_get      — 读取指定设备的 CSV 数据 (JSON)，view=chart 只傳圖表欄位
     GET  /api/log_download — 下載指定设备的 CSV 檔案 (attachment)
     GET  /api/pv_accum     — 讀取 PV 累積發電量 (後台 24h 線程累積)
     GET  /api/status_all   — 一次拎所有設備實時狀態 + 全局統計 (公眾 view 用)
@@ -61,7 +61,7 @@ CONFIG = {
     'auth_pass': None,
 }
 
-VERSION = '3.7.0'
+VERSION = '3.7.1'
 HTML_FILE = 'solar_dashboard.html'
 
 # CSV 数据目录(在用户主目录下)
@@ -1223,6 +1223,18 @@ def _ensure_log_dir():
         os.makedirs(LOG_DIR, exist_ok=True)
 
 
+CHART_FIELDS = ('timestamp_ms', 'pv_power_w', 'load_power_w', 'bat_voltage',
+                'bat_soc_pct', 'env_temp_c')
+
+# Only keep station membership, never measurements. Access under the file's lock.
+_history_file_ids = {}
+
+
+def _history_file_stamp(stream):
+    stat = os.fstat(stream.fileno())
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
 def _history_timestamp(row):
     """用數值時間戳排序，無效時間保留在有效記錄之前。"""
     try:
@@ -1255,9 +1267,16 @@ def _read_device_history(device_id='', device_name=''):
         matched = False
         with _get_lock(full):
             with open(full, encoding='utf-8-sig', newline='') as f:
+                stamp = _history_file_stamp(f)
+                previous, ids = _history_file_ids.get(full, (None, None))
+                if device_id and previous == stamp and device_id not in ids:
+                    if not (legacy_id_match and '' in ids):
+                        continue
+                found_ids = set()
                 reader = csv.DictReader(f)
                 for row in reader:
                     row_id = (row.get('device_id') or '').strip()
+                    found_ids.add(row_id)
                     row_name = row.get('device_name') or ''
                     if device_id:
                         matches = row_id == device_id if row_id else legacy_id_match
@@ -1276,6 +1295,8 @@ def _read_device_history(device_id='', device_name=''):
                     if key not in seen:
                         seen.add(key)
                         rows.append(row)
+                if stamp == _history_file_stamp(f):
+                    _history_file_ids[full] = (stamp, found_ids)
         if matched:
             sources.append(full)
     rows.sort(key=_history_timestamp)
@@ -1828,6 +1849,17 @@ class ModbusBridgeHandler(http.server.BaseHTTPRequestHandler):
             total_rows = len(all_rows)
             selected = all_rows if since is None else [
                 row for row in all_rows if _history_timestamp(row) >= since]
+            # 同一套完整 ID 比對、跨檔去重和排序。只精簡圖表的傳輸內容。
+            if query.get('view', [''])[0] == 'chart':
+                samples = [[row.get(field) for field in CHART_FIELDS]
+                           for row in selected[-limit:]]
+                latest = all_rows[-1] if all_rows else {}
+                self._send_json({
+                    'success': True, 'total_rows': total_rows, 'returned_rows': len(samples),
+                    'columns': CHART_FIELDS, 'samples': samples,
+                    'latest': {key: latest.get(key) for key in ('timestamp_ms', 'iso_time')},
+                })
+                return
             rows = [dict(row) for row in selected[-limit:]]
             number_fields = {
                 'timestamp_ms', 'bat_voltage', 'bat_soc_pct', 'bat_current_a', 'bat_power_w',

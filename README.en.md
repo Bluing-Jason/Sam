@@ -1,6 +1,6 @@
 # Solar Monitoring Platform
 
-Version 3.7.0. Multi-station monitoring for GE100B solar controllers, with a Python HTTP bridge and a single HTML frontend.
+Version solar-v1.0.4, bridge 3.7.1. Multi-station monitoring for GE100B solar controllers, with a Python HTTP bridge and a single HTML frontend.
 
 [繁體中文說明](README.md)
 
@@ -85,3 +85,9 @@ Additional regression tests: node --test tests/test_prediction_overview.cjs.
 ## solar-v1.0.3: Compact station rows
 
 The forecast page now shows one row per station and reuses the dashboard background, table and divider palette. Rows summarize risk, battery, autonomy, charging, tomorrow's weather and three-day estimates. Expand a row for detailed weather and advice. Filtering, automatic refresh and complete exports are retained. Deploy only solar_dashboard.html; no service restart is needed. The bridge remains at 3.7.0.
+
+## solar-v1.0.4 Faster history charts
+
+Station details share one compact request covering 30 days plus 90 minutes for intervals crossing midnight. Switching between 7, 15 and 30 days incorporates current live readings. Each station's in-memory browser cache expires after 60 seconds, at Hong Kong midnight or after a successful CSV save in the page. A failed refresh keeps the previous chart visible and offers a retry.
+
+Bridge 3.7.1 supports the optional `view=chart` parameter on `/api/log_get`. Each entry in `samples` follows the order of `columns`. Default responses and full CSV downloads keep the existing format. Back up the installation, update bridge.py and solar_dashboard.html and restart the solar bridge service.

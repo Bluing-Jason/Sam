@@ -86,6 +86,46 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(data['total_rows'], 5)
         self.assertEqual(data['returned_rows'], 2)
 
+    def test_chart_projects_merged_history_after_time_filter_and_retains_total(self):
+        first = self.row(1000, custom_value='not a chart field')
+        second = self.row(2000, bat_voltage='12.8', env_temp_c='0')
+        conflict = dict(second, load_power_w='', pv_power_w='0')
+        self.write_csv('A_123456.csv', [second, first])
+        self.write_csv('renamed.csv', [second, conflict, self.row(3000)])
+        data, status = self.get(deviceId=self.device_id, view='chart', since=2000, limit=50000)
+        self.assertEqual(status, 200)
+        self.assertEqual(data['total_rows'], 4)
+        self.assertEqual(data['returned_rows'], 3)
+        records = [dict(zip(data['columns'], values)) for values in data['samples']]
+        self.assertEqual([r['timestamp_ms'] for r in records], ['2000','2000','3000'])
+        self.assertEqual([r['load_power_w'] for r in records], ['20','','20'])
+        self.assertEqual((records[1]['pv_power_w'], records[1]['env_temp_c']), ('0','0'))
+        self.assertNotIn('custom_value', data['columns'])
+        self.assertNotIn('paths', data)
+        self.assertNotIn('rows', data)
+        empty, _ = self.get(deviceId=self.device_id, view='chart', since=4000)
+        self.assertEqual(empty['samples'], [])
+        self.assertEqual(empty['latest']['timestamp_ms'], '3000')
+        self.assertEqual(empty['total_rows'], 4)
+
+    def test_file_membership_rechecks_appends_replacements_and_legacy_records(self):
+        other = dict(self.row(1000), device_id='unrelated')
+        archive = self.write_csv('archive.csv', [other])
+        self.write_csv('old_123456.csv', [{'timestamp_ms':'500'}], ['timestamp_ms'])
+        def times():
+            data, _ = self.get(deviceId=self.device_id, view='chart')
+            return [s[0] for s in data['samples']]
+        self.assertEqual(times(), ['500'])
+        self.assertEqual(times(), ['500'])
+        with archive.open('a', encoding='utf-8', newline='') as stream:
+            csv.DictWriter(stream, fieldnames=bridge.CSV_COLUMNS + ['custom_value']).writerow(self.row(1500))
+        self.assertEqual(times(), ['500','1500'])
+        self.write_csv('changed.csv', [other]).replace(archive)
+        self.assertEqual(times(), ['500'])
+        self.write_csv('new.csv', [self.row(2000)]).replace(archive)
+        self.assertEqual(times(), ['500','2000'])
+        self.assertEqual(self.get(deviceId=self.device_id)[0]['total_rows'], 2)
+
     def test_conflicting_readings_at_same_timestamp_are_not_discarded(self):
         a, b = self.row(1000), self.row(1000)
         b['pv_power_w'] = '150'

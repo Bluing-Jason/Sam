@@ -33,10 +33,11 @@ function harness(fetchImpl) {
   }
   class Chart {
     static defaults = {font:{}};
-    constructor(canvas, config) { this.config = config; charts.push(this); }
-    destroy() {}
+    constructor(canvas, config) { this.canvas=canvas; this.config = config; charts.push(this); }
+    destroy() { this.destroyed=true; }
   }
-  class Clock extends Date { static now() {return NOW;} }
+  let now=NOW;
+  class Clock extends Date { static now() {return now;} }
   const document = { body:{getAttribute() {return 'device';}},
     getElementById(id) {if(!nodes.has(id)) nodes.set(id,element());return nodes.get(id);},
     querySelectorAll() {return [];}, addEventListener() {},
@@ -47,8 +48,8 @@ function harness(fetchImpl) {
     setTimeout(){},clearTimeout(){},setInterval(){},clearInterval(){},
   });
   vm.runInContext(script.replace(/\bboot\(\);\s*$/, ''),context);
-  const api = vm.runInContext('({State, hkEnergyDateKey, buildDailyEnergySeries, dailyEnergyNote, loadDailyEnergyChart})',context);
-  return {...api,document,nodes,charts};
+  const api = vm.runInContext('({State, hkEnergyDateKey, buildDailyEnergySeries, dailyEnergyNote, loadDailyEnergyChart, getHistorySlice, refreshLogStatus, loadPredictionHistory, saveLogPoint})',context);
+  return {...api,document,nodes,charts,setNow(value){now=value;}};
 }
 
 test('580 Wh carried controller counters do not become today energy; 25 W for 12 h is 300 Wh',()=>{
@@ -182,4 +183,78 @@ test('a slow previous station response cannot overwrite a newer chart',async()=>
   finishFirst();await pending;
   assert.equal(h.charts.length,1);
   assert.equal(h.charts[0].config.data.datasets[1].data[0],300);
+});
+
+function packed(rows) {
+  const columns=['timestamp_ms','pv_power_w','load_power_w','bat_voltage','bat_soc_pct','env_temp_c'];
+  return {ok:true,json:async()=>({success:true,columns,total_rows:12345,
+    latest:{iso_time:'2026-10-22T12:00:00+08:00'},
+    samples:rows.map(r=>columns.map(key=>String(r[key]??'')))})};
+}
+
+test('rapid range changes share the detail request with trend, prediction and status',async()=>{
+  const rows=halfHourly(midnight-30*24*HOUR,NOW);
+  const requests=[];
+  let resolve;
+  const h=harness(url=>{requests.push(url);return new Promise(done=>{resolve=done;});});
+  const pending=[h.loadDailyEnergyChart('a',7),h.loadDailyEnergyChart('a',30),
+    h.loadDailyEnergyChart('a',15),h.getHistorySlice('a','7d'),
+    h.loadPredictionHistory('a'),h.refreshLogStatus('a')];
+  assert.equal(requests.length,1);
+  const params=new URL('http://localhost'+requests[0]).searchParams;
+  assert.equal(params.get('view'),'chart');
+  const since=Number(params.get('since'));
+  assert.ok(since>=NOW-31*24*HOUR && since<=midnight-29*24*HOUR-1.5*HOUR);
+  resolve(packed(rows.filter(r=>r.timestamp_ms>=since)));
+  const results=await Promise.all(pending);
+  assert.equal(h.charts.length,1);
+  assert.equal(h.charts[0].config.data.labels.length,15);
+  assert.equal(results[3].data.length,337);
+  assert.equal(results[4].length,49);
+  assert.match(h.document.getElementById('log-status-a').innerHTML,/12345.*2026-10-22/);
+  for (const days of [7,15,30,7]) {
+    await h.loadDailyEnergyChart('a',days);
+    const expected=h.buildDailyEnergySeries('a',rows,days,NOW);
+    assert.deepEqual(Array.from(h.charts.at(-1).config.data.datasets[1].data),
+      Array.from(expected,day=>Math.round(day.loadWh)));
+  }
+  assert.equal(requests.length,1);
+});
+
+test('failed refresh keeps the last chart visible and retry takes fresh history',async()=>{
+  let count=0, fail;
+  const h=harness(async()=>{
+    if (++count===2) return new Promise((resolve,reject)=>{fail=reject;});
+    return packed(halfHourly(midnight,NOW));
+  });
+  await h.loadDailyEnergyChart('a',7);
+  h.setNow(NOW+61000);
+  const pending=h.loadDailyEnergyChart('a',30);
+  assert.ok(!h.charts[0].destroyed);
+  assert.ok(!h.document.getElementById('dvDailyLoading').classList.contains('show'));
+  fail(Error('offline'));await pending;
+  assert.ok(!h.charts[0].destroyed);
+  assert.match(h.document.getElementById('dvDailyNote').textContent,/仍顯示近 7 天/);
+  await h.loadDailyEnergyChart('a',30);
+  assert.equal(count,3);
+  assert.ok(h.charts[0].destroyed);
+  assert.equal(h.charts.at(-1).config.data.labels.length,30);
+});
+
+test('Hong Kong midnight and a successful CSV save invalidate only affected chart data', async()=>{
+  const calls=[];
+  const h=harness(async url=>{
+    if(url==='/api/log_save') return {ok:true,json:async()=>({success:true})};
+    calls.push(new URL('http://localhost'+url).searchParams.get('deviceId'));
+    return packed(halfHourly(midnight-HOUR,midnight+HOUR));
+  });
+  h.setNow(midnight-1000);
+  await h.loadDailyEnergyChart('a',7);
+  h.setNow(midnight+1000);
+  await h.loadDailyEnergyChart('a',15);
+  await h.loadDailyEnergyChart('b',7);
+  await h.saveLogPoint({id:'a',name:'Test'},{pvPower:10,loadPower:20});
+  await h.loadDailyEnergyChart('b',15);
+  await h.loadDailyEnergyChart('a',30);
+  assert.deepEqual(calls,['a','a','b','a']);
 });

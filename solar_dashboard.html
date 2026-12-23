@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="UTF-8">
-<meta name="solar-ui-version" content="solar-v1.0.3">
+<meta name="solar-ui-version" content="solar-v1.0.4">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TY · 多站太陽能控制中心 V3</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -3901,9 +3901,9 @@ async function loadPredictionHistory(deviceId) {
   cache.attemptedAt = now;
   cache.pending = (async () => {
     try {
-      const result = await fetchLog(deviceId, 50000, now - HISTORY_WINDOW_MS);
+      const result = await (recentChartHistory(deviceId) || fetchLog(deviceId, 50000, now - HISTORY_WINDOW_MS));
       if (!result.success) throw new Error(result.error || 'CSV fetch failed');
-      cache.points = (result.rows || []).map(csvRowToPoint);
+      cache.points = (result.rows || []).filter(row => Number(row.timestamp_ms) >= now - HISTORY_WINDOW_MS).map(csvRowToPoint);
       cache.loadedAt = Date.now();
     } catch (e) {
       console.warn('Prediction history fetch failed:', e.message);
@@ -5476,7 +5476,7 @@ function renderDeviceView(deviceId) {
     State.openDrawerDevice = deviceId;
     State.globalSettings.historyRange = '7d';
     setTimeout(() => initDrawerChart(), 50);
-    setTimeout(() => loadDailyEnergyChart(deviceId, 7), 200);
+    initDailyEnergyChart(deviceId);
 
     // 範圍切換
     const histRange = document.getElementById('histRange');
@@ -5486,13 +5486,6 @@ function renderDeviceView(deviceId) {
         updateDrawerChart();
       });
     }
-    document.querySelectorAll('#dvDailyRangeTabs button').forEach(btn => {
-      btn.addEventListener('click', () => {
-        document.querySelectorAll('#dvDailyRangeTabs button').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        loadDailyEnergyChart(deviceId, parseInt(btn.dataset.days));
-      });
-    });
     refreshLogStatus(deviceId);
     return;
   }
@@ -5675,7 +5668,8 @@ function renderDeviceView(deviceId) {
     </div>
   `;
 
-  // 渲染智能预测内容(异步,等天气)
+  // 先開始共用歷史讀取，預測、圖表和記錄總數可共用同一個請求。
+  initDailyEnergyChart(deviceId);
   renderPredictionPanel(dev, r);
 
   // 初始化历史走势图
@@ -5692,16 +5686,6 @@ function renderDeviceView(deviceId) {
     });
   }
 
-  // 历史柱状图(默认 7 天)
-  setTimeout(() => loadDailyEnergyChart(deviceId, 7), 200);
-  document.querySelectorAll('#dvDailyRangeTabs button').forEach(btn => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('#dvDailyRangeTabs button').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      loadDailyEnergyChart(deviceId, parseInt(btn.dataset.days));
-    });
-  });
-
   // CSV 状态 + 立即记录
   refreshLogStatus(deviceId);
   const btnSaveNow = document.getElementById('btnSaveNow-' + deviceId);
@@ -5709,10 +5693,20 @@ function renderDeviceView(deviceId) {
     btnSaveNow.addEventListener('click', async () => {
       btnSaveNow.disabled = true;
       btnSaveNow.textContent = '記錄中…';
-      await persistReadingToCSV(dev, State.data[deviceId].lastReading);
-      btnSaveNow.disabled = false;
-      btnSaveNow.textContent = '立即記錄';
-      refreshLogStatus(deviceId);
+      try {
+        const saved = await saveLogPoint(dev, State.data[deviceId].lastReading);
+        if (!saved?.success) throw new Error(saved?.error || '未有讀數');
+        if (btnSaveNow.isConnected) {
+          const selected = document.querySelector('#dvDailyRangeTabs .active');
+          loadDailyEnergyChart(deviceId, Number(selected?.dataset.days) || 7);
+          refreshLogStatus(deviceId);
+        }
+      } catch (error) {
+        toast('記錄失敗 ' + error.message, 'warn');
+      } finally {
+        btnSaveNow.disabled = false;
+        btnSaveNow.textContent = '立即記錄';
+      }
     });
   }
 }
@@ -5732,6 +5726,67 @@ const ENERGY_HK_OFFSET_MS = 8 * 3600000;
 const DAILY_ENERGY_MAX_GAP_MS = 90 * 60000; // CSV 通常每 30 分鐘記錄，較長斷線不補算
 let _dailyChart = null;
 let _dailyChartRequest = 0;
+const chartHistoryCache = new Map();
+const CHART_CACHE_MS = 60000;
+
+function recentChartHistory(deviceId) {
+  const cached = chartHistoryCache.get(deviceId);
+  if (!cached) return null;
+  const age = Date.now() - cached.started;
+  if (age >= 0 && age < CHART_CACHE_MS && cached.day === hkEnergyDateKey(Date.now())) {
+    return cached.promise;
+  }
+  chartHistoryCache.delete(deviceId);
+  return null;
+}
+
+// 一次載入最長的 30 天走勢，另保留跨香港午夜的插值區間。
+// 快取原始樣本，每次繪圖再合併最新即時讀值。
+function loadChartHistory(deviceId) {
+  const existing = recentChartHistory(deviceId);
+  if (existing) return existing;
+  const started = Date.now();
+  const since = started - 30 * ENERGY_DAY_MS - DAILY_ENERGY_MAX_GAP_MS;
+  const url = '/api/log_get?deviceId=' + encodeURIComponent(deviceId) +
+    '&limit=50000&since=' + since + '&view=chart';
+  const entry = { started, day: hkEnergyDateKey(started) };
+  entry.promise = fetchPredictionJson(url).then(result => {
+    if (!result.success) throw new Error(result.error || '無法讀取歷史記錄');
+    // 舊版橋接直接回傳 rows。
+    if (Array.isArray(result.rows)) return result;
+    const { columns, samples } = result;
+    if (!Array.isArray(columns) || !Array.isArray(samples) ||
+        !['timestamp_ms', 'pv_power_w', 'load_power_w'].every(key => columns.includes(key))) {
+      throw new Error('歷史記錄格式不正確');
+    }
+    const rows = samples.map(values => {
+      const row = {};
+      columns.forEach((key, i) => { row[key] = values[i]; });
+      return row;
+    });
+    return { success: true, rows, total_rows: result.total_rows, latest: result.latest };
+  }).catch(error => {
+    if (chartHistoryCache.get(deviceId) === entry) chartHistoryCache.delete(deviceId);
+    throw error;
+  });
+  chartHistoryCache.set(deviceId, entry);
+  return entry.promise;
+}
+
+function initDailyEnergyChart(deviceId) {
+  document.querySelectorAll('#dvDailyRangeTabs button').forEach(btn => {
+    btn.addEventListener('click', () => loadDailyEnergyChart(deviceId, Number(btn.dataset.days)));
+  });
+  loadDailyEnergyChart(deviceId, 7);
+}
+
+function selectDailyRange(days) {
+  document.querySelectorAll('#dvDailyRangeTabs button').forEach(btn => {
+    const active = Number(btn.dataset.days) === days;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+}
 
 function hkEnergyDateKey(ts) {
   return new Date(ts + ENERGY_HK_OFFSET_MS).toISOString().slice(0, 10);
@@ -5822,13 +5877,24 @@ async function loadDailyEnergyChart(deviceId, days) {
   const note = document.getElementById('dvDailyNote');
   if (!canvas || typeof Chart === 'undefined') return;
   const request = ++_dailyChartRequest;
-  if (_dailyChart) { _dailyChart.destroy(); _dailyChart = null; }
-  if (loading) loading.classList.add('show');
+  if (_dailyChart && _dailyChart.canvas !== canvas) {
+    _dailyChart.destroy();
+    _dailyChart = null;
+  }
+  const previousDays = _dailyChart ? Number(canvas.dataset.days) : 0;
+  selectDailyRange(days);
+  if (previousDays) {
+    if (note) note.textContent = '正在更新近 ' + days + ' 天，現顯示近 ' + previousDays + ' 天的上次結果。';
+  } else if (loading) {
+    loading.textContent = '載入中…';
+    loading.classList.add('show');
+  }
   try {
-    const resp = await fetchLog(deviceId, 50000);
+    const resp = await loadChartHistory(deviceId);
     if (request !== _dailyChartRequest || !canvas.isConnected) return;
-    if (!resp.success) throw new Error(resp.error || 'CSV fetch failed');
-    const series = buildDailyEnergySeries(deviceId, resp.rows || [], days);
+    const series = buildDailyEnergySeries(deviceId, resp.rows, days);
+    if (_dailyChart) { _dailyChart.destroy(); _dailyChart = null; }
+    canvas.dataset.days = String(days);
     if (note) note.textContent = dailyEnergyNote(series);
     if (loading) loading.classList.remove('show');
     if (!series.some(day => day.pvWh !== null || day.loadWh !== null)) {
@@ -5857,7 +5923,7 @@ async function loadDailyEnergyChart(deviceId, days) {
         ],
       },
       options: {
-        responsive: true, maintainAspectRatio: false, animation: { duration: 400 },
+        responsive: true, maintainAspectRatio: false, animation: false,
         interaction: { mode: 'index', intersect: false },
         plugins: {
           legend: { position: 'top', align: 'end', labels: { boxWidth: 12, padding: 12, font: { size: 11 } } },
@@ -5895,6 +5961,11 @@ async function loadDailyEnergyChart(deviceId, days) {
     });
   } catch (e) {
     if (request !== _dailyChartRequest || !canvas.isConnected) return;
+    if (previousDays && _dailyChart) {
+      selectDailyRange(previousDays);
+      if (note) note.textContent = '更新失敗，仍顯示近 ' + previousDays + ' 天的上次結果。按天數可重試。';
+      return;
+    }
     if (note) note.textContent = '香港日曆日能量需要歷史功率記錄；目前無法載入。';
     if (loading) {
       loading.textContent = '加載失敗: ' + e.message;
@@ -6158,16 +6229,16 @@ async function refreshLogStatus(deviceId) {
   const el = document.getElementById('log-status-' + deviceId);
   if (!el) return;
   try {
-    const d = await fetchLog(deviceId, 1);
+    const d = await (recentChartHistory(deviceId) || fetchLog(deviceId, 1));
     if (!d.success) throw new Error(d.error || 'fetch failed');
     const cnt = d.total_rows ?? d.count ?? 0;
     const intervalMin = State.globalSettings.logIntervalMin;
     if (cnt === 0) {
       el.innerHTML = `<span style="color:var(--text-3)">尚無記錄 · 每 ${intervalMin} 分鐘自動採樣一次</span>`;
     } else {
-      const last = d.rows[d.rows.length - 1];
+      const last = d.latest || d.rows[d.rows.length - 1];
       const lastTs = last?.iso_time ? last.iso_time.replace('T', ' ') :
-        (last?.timestamp_ms ? new Date(last.timestamp_ms).toLocaleString() : '?');
+        (last?.timestamp_ms ? new Date(Number(last.timestamp_ms)).toLocaleString() : '?');
       el.innerHTML = `共 <b style="color:var(--text-0)">${cnt}</b> 條 · 最近 <span style="color:var(--text-1)">${escapeHtml(lastTs)}</span> · 每 ${intervalMin} 分鐘採樣`;
     }
   } catch (e) {
@@ -6315,6 +6386,7 @@ async function saveLogPoint(dev, reading) {
   const d = await r.json();
   if (d.success) {
     State.lastLogSave[dev.id] = Date.now();
+    chartHistoryCache.delete(dev.id);
   }
   return d;
 }
@@ -6381,9 +6453,14 @@ async function getHistorySlice(deviceId, rangeKey) {
 
   // CSV 源
   try {
-    const r = await fetch(`/api/log_get?deviceId=${encodeURIComponent(deviceId)}&limit=50000`);
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const resp = await r.json();
+    let resp;
+    if (def.ms === null) {
+      const r = await fetch(`/api/log_get?deviceId=${encodeURIComponent(deviceId)}&limit=50000`);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      resp = await r.json();
+    } else {
+      resp = await loadChartHistory(deviceId);
+    }
     if (!resp.success) throw new Error(resp.error || 'CSV fetch failed');
     let rows = (resp.rows || []).map(csvRowToPoint).filter(p => !isNaN(p.t));
     if (def.ms !== null) {
@@ -6414,7 +6491,10 @@ async function initDrawerChart() {
 
   // 显示载入中
   canvas.parentElement.style.opacity = '0.5';
-  const slice = await getHistorySlice(State.openDrawerDevice);
+  const deviceId = State.openDrawerDevice;
+  const slice = await getHistorySlice(deviceId);
+  if (!canvas.isConnected || State.openDrawerDevice !== deviceId) return;
+  if (slice.range !== State.globalSettings.historyRange) return initDrawerChart();
   canvas.parentElement.style.opacity = '1';
   const data = slice.data;
 
@@ -6511,7 +6591,7 @@ async function initDrawerChart() {
           ticks: {
             maxTicksLimit: 6,
             callback: function(_, idx) {
-              const t = data[idx]?.t;
+              const t = this.chart.data.labels[idx];
               if (!t) return '';
               const range = State.globalSettings.historyRange;
               if (['7d', '30d', 'csv-all'].includes(range)) {
@@ -6542,7 +6622,10 @@ function updateDrawerChartHeader(slice) {
 
 async function updateDrawerChart() {
   if (!State.drawerChart || !State.openDrawerDevice) return;
-  const slice = await getHistorySlice(State.openDrawerDevice);
+  const chart = State.drawerChart, deviceId = State.openDrawerDevice;
+  const slice = await getHistorySlice(deviceId);
+  if (State.drawerChart !== chart || State.openDrawerDevice !== deviceId ||
+      State.globalSettings.historyRange !== slice.range) return;
   const data = slice.data;
   State.drawerChart.data.labels = data.map(p => p.t);
   State.drawerChart.data.datasets[0].data = data.map(p => p.pvP);
