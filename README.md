@@ -1,6 +1,6 @@
 # 太陽能監察平台
 
-版本 solar-v1.0.4，橋接 3.7.1。GE100B 太陽能控制器的多站點監察平台，使用 Python HTTP 橋接及單一 HTML 前端。
+版本 solar-v1.0.5，橋接 3.7.1。GE100B 太陽能控制器的多站點監察平台，使用 Python HTTP 橋接及單一 HTML 前端。
 
 [English documentation](README.en.md)
 
@@ -65,7 +65,7 @@ Python 測試使用隔離資料及模擬 SMTP；JavaScript 測試使用 Node.js 
 
 ```sh
 PYTHONUTF8=1 python3 -B -m unittest discover -s tests -p 'test_*.py'
-node --test tests/test_settings.cjs tests/test_prediction.cjs tests/test_daily_energy.cjs tests/test_recipients.cjs
+node --test tests/test_settings.cjs tests/test_prediction.cjs tests/test_daily_energy.cjs tests/test_recipients.cjs tests/test_prediction_overview.cjs
 ```
 
 PowerShell 執行 Python 測試前可設定 `$env:PYTHONUTF8='1'`，並使用 python 代替 python3。
@@ -75,7 +75,7 @@ PowerShell 執行 Python 測試前可設定 `$env:PYTHONUTF8='1'`，並使用 py
 按頂部「⚡ 智能預測」或開啟 #/predictions，可集中查看所有站點。高風險優先排列，支援搜尋及狀態篩選；每分鐘自動更新天氣／歷史分析。
 
 - 顯示電壓估算電量、無太陽能續航、充滿估算，以及未來三日雲量、日照、降雨及溫度。
-- 三日電量情景須有新鮮讀值、有效電池設定、近24小時至少20小時有效歷史及完整天氣。歷史不足時仍提供可用的即時續航與天氣。
+- 三日電量情景須有新鮮讀值、有效電池設定、完整日用電紀錄、近 24 小時至少 20 小時有效發電紀錄及完整天氣。缺少天氣或發電紀錄時仍可估算無發電續航。
 - 情景先扣除今日餘下平均用電、不計餘下發電，再以歷史平均發電按預報雲量保守折減，模擬未來三個完整香港日期；每日期末電量受可用電池容量限制。此估算不能判定日內斷電時刻，不能保證現場供電。
 - 「匯出 CSV（Excel）」下載 UTF-8 CSV；「下載完整報告」下載可離線開啟的 HTML 報告；「列印 / PDF」開啟報告，再使用報告內列印按鈕另存 PDF。報告包含全部站點，與搜尋／篩選無關；不會寄送郵件。報告含站點讀值，請按需要妥善保管。
 - 程式更新只需同版 bridge.py 及 solar_dashboard.html。保留既有設定和全部數據。
@@ -91,3 +91,11 @@ PowerShell 執行 Python 測試前可設定 `$env:PYTHONUTF8='1'`，並使用 py
 站點詳情頁共用一次精簡歷史讀取，包含近 30 天及額外 90 分鐘的跨日計算資料。切換 7、15、30 天時會重新合併即時讀數。每站在瀏覽器記憶體快取 60 秒，香港日期變更或本頁成功寫入 CSV 時失效。讀取失敗會保留上一張圖並提示重試。
 
 橋接 3.7.1 的 `/api/log_get` 可選用 `view=chart`，按 `columns` 的順序傳回 `samples`。預設查詢及完整 CSV 下載格式沿用原有設定。部署時備份並更新 bridge.py 和 solar_dashboard.html，再重新啟動太陽能橋接服務。
+
+## solar-v1.0.5 按各站日均用電預測
+
+各站從過去 30 個香港曆日選取最近 7 個完整日。沿用歷史圖表的梯形積分，按香港午夜分段，只計 CSV 已保存的負載功率。超過 90 分鐘的間隔不補算。排除今天及有效覆蓋不足 24 小時的日子。只有 1 至 6 天時按實際天數平均並標示，沒有完整日或日均用電為零時不推算續航及三日電量。低電壓告警判斷保留。
+
+無發電續航（小時）＝目前可用電量（Wh）÷ 歷史日均用電（Wh/日）× 24。目前可用電量按站點電池容量、可用比例、電壓及估算剩餘百分比計算。今天按剩餘時間比例扣除用電，明日起每天扣除同一日均用電。即時淨充電電流只用於估算充滿時間。總覽、站點詳情及匯出報表共用計算結果，並列出採用日期。
+
+從 solar-v1.0.4 更新時先備份，僅替換 `solar_dashboard.html`。無須重啟服務或改動任何設定與歷史資料。

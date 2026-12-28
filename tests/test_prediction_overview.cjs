@@ -19,7 +19,8 @@ function harness(){
  const dev={id:'station-1',name:'測試站',enabled:true,batVMin:10,batVMax:12,batCapacityAh:100,batUsableRatio:1,batVAlarmLow:10,lat:22.3,lon:114.1};
  api.State.devices=[dev];api.State.data[dev.id]={online:true,failCount:0,lastUpdate:NOW,lastReading:{batVoltage:12,batCurrent:2,loadCurrent:40/12,loadPower:40}};
  api.State.weather[dev.id]={fetchedAt:NOW,forecast:[0,1,2,3].map(i=>({date:'2026-12-'+(10+i),cloud_cover_mean:i===2?100:0,weather_label:i===2?'陰天':'晴',sunshine_hours:i===2?1:8,precipitation_mm:i===2?15:0,temp_min:16,temp_max:22}))};
- api.history[dev.id]={loadedAt:NOW,attemptedAt:NOW,pending:null,points:Array.from({length:49},(_,i)=>({t:NOW-86400000+i*1800000,pvP:100,loadP:40}))};
+ api.history[dev.id]={loadedAt:NOW,attemptedAt:NOW,pending:null,day:'2026-12-10',load:{wh:960,dates:['2026-12-08','2026-12-09']},
+   points:Array.from({length:49},(_,i)=>({t:NOW-86400000+i*1800000,pvP:100,loadP:40}))};
  return {...api,context,dev,node,calls};
 }
 const plain=x=>JSON.parse(JSON.stringify(x));
@@ -61,12 +62,56 @@ test('missing cloud, missing date and stale weather suppress the three-day scena
   const r=h.buildStationPrediction(h.dev,NOW);assert.equal(r.days.length,0);assert.notEqual(r.status,'low');
  }
 });
-test('invalid battery settings and missing currents are not replaced by healthy defaults',()=>{
+test('invalid battery settings block projection, while missing instantaneous currents do not block autonomy',()=>{
  for(const patch of [{batCapacityAh:null},{batCapacityAh:0},{batUsableRatio:2},{batVMin:12,batVMax:10}]){
   const h=harness(),r=h.buildStationPrediction({...h.dev,...patch},NOW);assert.equal(r.pct,null);assert.equal(r.days.length,0);
  }
  const h=harness();h.State.data[h.dev.id].lastReading={batVoltage:12};const r=h.buildStationPrediction(h.dev,NOW);
- assert.equal(r.autonomy,null);assert.equal(r.chargeHours,0);
+ assert.equal(r.autonomy,30);assert.equal(r.chargeHours,0);
+});
+test('changes in instantaneous and rolling consumption cannot change autonomy or the daily projection',()=>{
+ const h=harness(),id=h.dev.id,first=h.buildStationPrediction(h.dev,NOW);
+ Object.assign(h.State.data[id].lastReading,{batCurrent:-100,loadCurrent:100,loadPower:1200});
+ for(const sample of h.history[id].points) sample.loadP=5000;
+ const row=h.buildStationPrediction(h.dev,NOW);
+ assert.equal(row.autonomy,30);
+ assert.equal(row.beforeTomorrowWh,720);
+ assert.deepEqual(row.days,first.days);
+ assert.equal(row.status,first.status);
+ assert.ok(row.days.every(day=>day.loadWh===960));
+ h.history[id].load.wh=480;
+ const smaller=h.buildStationPrediction(h.dev,NOW);
+ assert.equal(smaller.autonomy,60);
+ assert.equal(smaller.beforeTomorrowWh,960);
+ assert.ok(smaller.days.every(day=>day.loadWh===480));
+});
+test('each station has its own historical load and exports identify the exact days used',()=>{
+ const h=harness(),id=h.dev.id;
+ h.State.devices.push({...h.dev,id:'b',name:'第二站'});
+ h.State.data.b=h.State.data[id];h.State.weather.b=h.State.weather[id];
+ h.history.b={...h.history[id],load:{wh:360,dates:['2026-12-07']}};
+ const snap=h.buildPredictionSnapshot(NOW);
+ assert.equal(snap.rows.find(row=>row.id==='b').autonomy,80);
+ assert.equal(snap.rows.find(row=>row.id===id).autonomy,30);
+ const csv=h.predictionCsv(snap),html=h.predictionReportHtml(snap);
+ for(const report of [csv,html]){
+  assert.match(report,/2026-12-08、2026-12-09/);
+  assert.match(report,/2026-12-07/);
+  assert.doesNotMatch(report,/按目前負載|續航按當前負載/);
+ }
+ assert.match(csv,/歷史日均用電/);assert.match(html,/日均用電 360 Wh/);
+ h.updatePredictionOverview();
+ assert.match(h.node('predictionCards').innerHTML,/960 Wh\/日/);
+ h.togglePredictionDetails(id);
+ assert.match(h.node('predictionCards').innerHTML,/2026-12-08、2026-12-09/);
+});
+test('zero or missing daily consumption cannot turn a live reading into a forecast',()=>{
+ for(const load of [null,{wh:0,dates:['2026-12-09']}]){
+  const h=harness();h.history[h.dev.id].load=load;
+  const r=h.buildStationPrediction(h.dev,NOW);
+  assert.equal(r.autonomy,null);assert.equal(r.days.length,0);assert.equal(r.status,'unknown');
+  assert.doesNotMatch(h.predictionCsv(h.buildPredictionSnapshot(NOW)),/Infinity|NaN/);
+ }
 });
 test('fresh low voltage raises high risk even before enough history exists',()=>{
  const h=harness();h.State.data[h.dev.id].lastReading.batVoltage=9.8;h.history[h.dev.id].points=[];

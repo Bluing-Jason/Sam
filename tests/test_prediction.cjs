@@ -37,7 +37,7 @@ function harness(fetchImpl) {
     setTimeout() { return 1; }, clearTimeout() {}, setInterval() { return 1; }, clearInterval() {},
   });
   vm.runInContext(script.replace(/\bboot\(\);\s*$/, ''), context);
-  const api = vm.runInContext('({State, appendHistoryPoint, calcDailyEnergyBalance, loadPredictionHistory, predictRainyRisk, csvRowToPoint, renderPredictionPanel, refreshVisiblePrediction, _predictionHistoryCache})', context);
+  const api = vm.runInContext('({State, appendHistoryPoint, calcRecentGeneration, loadPredictionHistory, historicalDailyLoad, buildStationPrediction, renderPredictionPanel, refreshVisiblePrediction, _predictionHistoryCache})', context);
   return { ...api, nodes, document, setNow(value) { now = value; } };
 }
 function point(t, pvP = 100, loadP = 20) { return {t, pvP, loadP}; }
@@ -46,14 +46,14 @@ function csvRow(t, pv = '100', load = '20') {
 }
 function close(actual, expected) { assert.ok(Math.abs(actual - expected) < 1e-7, actual + ' != ' + expected); }
 
-test('default three-second polling retains enough history for predictions after one hour', () => {
+test('one hour of polling gives generation statistics but no daily consumption', () => {
   const h = harness();
   for (let i = 0; i <= 1200; i++) h.appendHistoryPoint('a', point(NOW - HOUR + i * 3000));
   assert.equal(h.State.history.a.length, 1201);
-  const energy = h.calcDailyEnergyBalance('a');
+  const energy = h.calcRecentGeneration('a');
   close(energy.sampledHours, 1);
   close(energy.avgPvW, 100);
-  close(energy.netDailyWh, 1920);
+  assert.equal(h.buildStationPrediction({id:'a'}).dailyLoad, null);
 });
 
 test('history expires by time and keeps a full 24 hours even at one-second polling', () => {
@@ -69,18 +69,21 @@ test('a fresh browser can immediately use three half-hour CSV samples', async ()
   const h = harness(async url => {
     calls++;
     assert.ok(url.includes('/api/log_get?deviceId=a&limit=50000&since='));
-    assert.equal(Number(new URL('http://localhost' + url).searchParams.get('since')), NOW - 24 * HOUR);
+    const params = new URL('http://localhost' + url).searchParams;
+    assert.equal(params.get('view'), 'chart');
+    assert.equal(Number(params.get('since')), NOW - (30 * 24 + 12 + 1.5) * HOUR);
     return {ok: true, json: async () => ({success: true, rows})};
   });
   await Promise.all([h.loadPredictionHistory('a'), h.loadPredictionHistory('a')]);
   assert.equal(calls, 1);
   assert.equal(h.State.history.a, undefined);
-  const energy = h.calcDailyEnergyBalance('a');
+  const energy = h.calcRecentGeneration('a');
   close(energy.sampledHours, 1);
-  const risk = h.predictRainyRisk({id:'a', batVMin:10, batVMax:13, batCapacityAh:100},
-    {batVoltage:12}, {forecast:[{date:'2026-10-22', cloud_cover_mean:50}]});
-  assert.equal(risk.insufficient, undefined);
-  assert.equal(risk.days.length, 1);
+  h.State.data.a = {online:true,lastUpdate:NOW,lastReading:{batVoltage:12, loadCurrent:1}};
+  const row = h.buildStationPrediction({id:'a', batVMin:10, batVMax:13, batCapacityAh:100});
+  assert.equal(row.autonomy, null);
+  assert.equal(row.days.length, 0);
+  assert.match(row.notes.join(' '), /沒有完整日/);
 });
 
 test('CSV and dense live samples use elapsed time rather than sample counts', async () => {
@@ -89,22 +92,22 @@ test('CSV and dense live samples use elapsed time rather than sample counts', as
   await h.loadPredictionHistory('a');
   // Last hour ramps linearly from 0 W to 100 W, sampled every three seconds.
   for (let i = 0; i <= 1200; i++) h.appendHistoryPoint('a', point(NOW - HOUR + i * 3000, i / 12));
-  const energy = h.calcDailyEnergyBalance('a');
+  const energy = h.calcRecentGeneration('a');
   close(energy.sampledHours, 2);
   close(energy.avgPvW, 25);
-  close(energy.avgLoadW, 20);
+  assert.equal(h._predictionHistoryCache.a.load, null);
 });
 
 test('sparse, invalid, expired and future data cannot manufacture enough valid history', () => {
   const h = harness();
   h.State.history.a = [point(NOW - 12 * HOUR), point(NOW - 6 * HOUR), point(NOW)];
-  assert.equal(h.calcDailyEnergyBalance('a'), null);
+  assert.equal(h.calcRecentGeneration('a'), null);
   h.State.history.a = [point(NOW - HOUR), point(NOW - HOUR/2, null), point(NOW)];
-  assert.equal(h.calcDailyEnergyBalance('a'), null);
+  assert.equal(h.calcRecentGeneration('a'), null);
   h.State.history.a = [point(NOW - 25 * HOUR), point(NOW), point(NOW + HOUR)];
-  assert.equal(h.calcDailyEnergyBalance('a'), null);
+  assert.equal(h.calcRecentGeneration('a'), null);
   h.State.history.a = [point(NOW - HOUR/2), point(NOW - HOUR/4), point(NOW)];
-  assert.equal(h.calcDailyEnergyBalance('a'), null);
+  assert.equal(h.calcRecentGeneration('a'), null);
 });
 
 test('failed CSV load falls back to live history and retries without flooding requests', async () => {
@@ -114,7 +117,7 @@ test('failed CSV load falls back to live history and retries without flooding re
   await h.loadPredictionHistory('a');
   await h.loadPredictionHistory('a');
   assert.equal(calls, 1);
-  assert.ok(h.calcDailyEnergyBalance('a'));
+  assert.ok(h.calcRecentGeneration('a'));
   h.setNow(NOW + 31000);
   await h.loadPredictionHistory('a');
   assert.equal(calls, 2);
@@ -127,58 +130,117 @@ test('CSV cache refreshes after five minutes and does not mix station data', asy
   await h.loadPredictionHistory('a');
   await h.loadPredictionHistory('a');
   assert.equal(calls, 1);
-  assert.equal(h.calcDailyEnergyBalance('b'), null);
+  assert.equal(h.calcRecentGeneration('b'), null);
   h.setNow(NOW + 300001);
   await h.loadPredictionHistory('a');
   assert.equal(calls, 2);
 });
 
-test('prediction panel updates from CSV and ignores a response after navigation', async () => {
-  let resolveHistory;
-  const h = harness(async url => {
-    if (url.startsWith('/api/weather')) return {ok:true, json:async () => ({success:true, forecast:[{date:'2026-10-22',cloud_cover_mean:50,solar_quality:'fair',weather_label:'多雲'}]})};
-    return new Promise(resolve => { resolveHistory = () => resolve({ok:true, json:async () => ({success:true,
-      rows:[csvRow(NOW - HOUR), csvRow(NOW - HOUR/2), csvRow(NOW)]})}); });
-  });
-  const mount = h.document.getElementById('dvPredContent');
-  const weather = {innerHTML: ''}, energy = {innerHTML: ''};
-  mount.querySelector = selector => selector === '#predictionWeatherMount' ? weather : energy;
-  const dev = {id:'a', lat:22, lon:114, batVMin:10, batVMax:13};
-  const reading = {batVoltage:12, batCurrent:1, loadCurrent:1};
-  const promise = h.renderPredictionPanel(dev, reading);
-  resolveHistory();
-  await promise;
-  assert.ok(energy.innerHTML.includes('有效 1.0 小時'));
-  assert.ok(weather.innerHTML.includes('斷電風險預測'));
-  h.setNow(NOW + 300001);
-  const stale = h.renderPredictionPanel(dev, reading);
-  mount.isConnected = false;
-  energy.innerHTML = 'another station';
-  weather.innerHTML = 'another station';
-  resolveHistory();
-  await stale;
-  assert.equal(energy.innerHTML, 'another station');
-  assert.equal(weather.innerHTML, 'another station');
+const midnight = NOW - 12 * HOUR;
+function hourly(start, hours, load = 20) {
+  return Array.from({length:hours + 1}, (_, i) => csvRow(start + i * HOUR, '100', String(load)));
+}
+const station = {id:'a', lat:22, lon:114, batVMin:10, batVMax:14, batCapacityAh:100, batUsableRatio:1};
+const online = () => ({online:true, lastUpdate:NOW, lastReading:{batVoltage:12,batCurrent:-50,loadCurrent:50,loadPower:600}});
+
+test('CSV uses seven latest complete HK days with equal weights and excludes interruptions and live peaks', () => {
+  const h = harness();
+  const rows = [];
+  for (let i = 1; i <= 9; i++) {
+    // Skip the second day, and vary sample density and load across the rest.
+    if (i === 2) continue;
+    const steps = i % 2 === 0 ? 24 : 48;
+    for (let j = 0; j <= steps; j++) {
+      rows.push(csvRow(midnight - i * 24 * HOUR + j * 24 * HOUR / steps, null, j===0 || j===steps ? 0 : 10*i));
+    }
+  }
+  rows.push(...hourly(midnight + HOUR, 11, 2000));
+  h.State.data.a = online();
+  h.State.history.a = [point(midnight - HOUR, 0, 5000)];
+  const load = h.historicalDailyLoad('a', rows.reverse(), NOW);
+  const included = [8,7,6,5,4,3,1];
+  close(load.wh, included.reduce((s,i)=>s+10*i*(i%2===0?23:23.5),0)/7);
+  assert.deepEqual([...load.dates], included.map(i=>'2026-10-'+(21-i)));
+  assert.equal(h.historicalDailyLoad('a', hourly(midnight-31*24*HOUR,24), NOW), null);
+  const partial = hourly(midnight-24*HOUR,24);
+  partial[10].load_power_w = '';
+  assert.equal(h.historicalDailyLoad('a', partial, NOW), null);
 });
 
+test('a full day of recorded consumption works even without weather or recent PV', async () => {
+  const h = harness(async () => ({ok:true,json:async()=>({success:true,
+    rows:hourly(midnight-48*HOUR,24).map(row=>({...row,pv_power_w:null}))})}));
+  h.State.data.a = online();
+  await h.loadPredictionHistory('a');
+  const row = h.buildStationPrediction(station);
+  close(row.dailyLoad.wh,480);
+  close(row.autonomy,30);
+  assert.equal(row.days.length,0);
+  assert.match(row.notes.join(' '),/僅有 1 天/);
+});
 
-test('an open panel automatically becomes ready when new live history reaches one hour', async () => {
+test('forecast cache changes date at HK midnight even inside the five-minute window', async () => {
+  let calls = 0;
+  const h = harness(async () => ({ok:true,json:async()=>{calls++;return {success:true,rows:hourly(midnight-24*HOUR,24)};}}));
+  h.setNow(midnight - 1000);
+  await h.loadPredictionHistory('a');
+  assert.equal(h._predictionHistoryCache.a.load,null);
+  h.setNow(midnight);
+  await h.loadPredictionHistory('a');
+  assert.equal(calls,2);
+  assert.equal(h._predictionHistoryCache.a.load.wh,480);
+  h.setNow(midnight+24*HOUR);
+  assert.equal(h.buildStationPrediction(station).dailyLoad,null);
+});
+
+test('panel, summary and risk refresh from CSV and ignore late replies after navigation', async () => {
+  let resolveHistory;
+  const h = harness(async url => {
+    if (url.startsWith('/api/weather')) return {ok:true, json:async () => ({success:true,
+      forecast:[21,22,23,24].map(day=>({date:'2026-10-'+day,cloud_cover_mean:50,solar_quality:'fair',weather_label:'多雲'}))})};
+    return new Promise(resolve => { resolveHistory = () => resolve({ok:true,json:async()=>({success:true,rows:hourly(midnight-24*HOUR,36)})}); });
+  });
+  h.State.data.a = online();
+  const mount = h.document.getElementById('dvPredContent');
+  const weather = {}, summary = {};
+  mount.querySelector = () => weather;
+  mount.closest = () => ({querySelector:()=>summary});
+  const promise = h.renderPredictionPanel(station);
+  resolveHistory();
+  await promise;
+  assert.match(mount.innerHTML,/日均用電 480 Wh/);
+  assert.match(mount.innerHTML,/1 天 6 小時/);
+  assert.match(summary.textContent,/1 天 6 小時/);
+  assert.match(weather.innerHTML,/斷電風險預測/);
+  assert.match(weather.innerHTML,/每日扣除 480 Wh/);
+  assert.match(weather.innerHTML,/10\/22/);
+  assert.doesNotMatch(weather.innerHTML,/10\/21/);
+  h.setNow(NOW + 300001);
+  const stale = h.renderPredictionPanel(station);
+  mount.isConnected = false;
+  mount.innerHTML = weather.innerHTML = summary.textContent = 'another station';
+  resolveHistory();
+  await stale;
+  for (const value of [mount.innerHTML,weather.innerHTML,summary.textContent]) assert.equal(value,'another station');
+});
+
+test('an open panel updates generation but never extrapolates one hour of load', async () => {
   let calls = 0;
   const h = harness(async () => {calls++; return {ok:true,json:async()=>({success:true,rows:[]})};});
   const mount = h.document.getElementById('dvPredContent');
-  const energy = {innerHTML: ''}, weather = {innerHTML: ''};
-  mount.querySelector = selector => selector === '#predictionWeatherMount' ? weather : energy;
+  mount.querySelector = () => ({});
   mount.dataset.deviceId = 'a';
   mount.dataset.refreshedAt = String(NOW);
   h.State.openDrawerDevice = 'a';
-  const dev = {id:'a',batVMin:10,batVMax:13};
-  const reading = {batVoltage:12,batCurrent:1,loadCurrent:1};
-  h.refreshVisiblePrediction(dev, reading);
-  assert.equal(calls, 0);
+  h.State.data.a = {...online(),lastUpdate:NOW+HOUR};
+  const withoutWeather = {...station,lat:null,lon:null};
+  h.refreshVisiblePrediction(withoutWeather);
+  assert.equal(calls,0);
   h.setNow(NOW + HOUR);
   for (let i=0;i<=1200;i++) h.appendHistoryPoint('a',point(NOW+i*3000));
-  h.refreshVisiblePrediction(dev, reading);
+  h.refreshVisiblePrediction(withoutWeather);
   await new Promise(setImmediate);
-  assert.equal(calls, 1);
-  assert.ok(energy.innerHTML.includes('有效 1.0 小時'));
+  assert.equal(calls,1);
+  assert.match(mount.innerHTML,/有效 1.0 小時/);
+  assert.match(mount.innerHTML,/未有完整日用電紀錄/);
 });

@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="UTF-8">
-<meta name="solar-ui-version" content="solar-v1.0.4">
+<meta name="solar-ui-version" content="solar-v1.0.5">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TY · 多站太陽能控制中心 V3</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -3194,7 +3194,8 @@ const HISTORY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const HISTORY_MAX = 86401;       // 以時間保留 24 小時，亦支援最快每秒一次輪詢
 const PREDICTION_HISTORY_REFRESH_MS = 5 * 60 * 1000;
 const PREDICTION_MAX_GAP_MS = 90 * 60 * 1000; // 不跨越長時間斷線推算功率
-const _predictionHistoryCache = {};
+const PREDICTION_LOAD_DAYS = 7;
+const _predictionHistoryCache = Object.create(null);
 
 const State = {
   devices: [],          // [{id, name, host, port, slaveId, batVMin, batVMax, batVAlarmLow, enabled}]
@@ -3668,7 +3669,7 @@ async function pollOnce(dev) {
       batSoc: reading.batSoc,
       envT: reading.envTemp,
     });
-    refreshVisiblePrediction(dev, reading);
+    refreshVisiblePrediction(dev);
 
     // 长期 CSV 日志:每 N 分钟保存一条
     const logIntervalMs = (State.globalSettings.logIntervalMin || 30) * 60 * 1000;
@@ -3825,60 +3826,6 @@ function batteryPct(dev, voltage) {
 //  智能預測: 充滿時間 / 續航時間 / 陰天風險
 // ============================================================
 
-/**
- * 計算當前狀態下,把電池充滿(到 100%)還要多久。
- * @returns { hours, blocker?: string }  blocker 為 null 表示能充滿
- */
-function predictTimeToFull(dev, reading) {
-  if (!reading) return null;
-  const pct = batteryPct(dev, reading.batVoltage);
-  if (pct === null) return null;
-  if (pct >= 99) return { hours: 0, blocker: null, alreadyFull: true };
-
-  // 净充电电流(充电电流 - 负载电流的瞬时净额)
-  // batCurrent 直接是控制器报告的电池净电流(充正放负)
-  const netI = reading.batCurrent;
-  if (netI <= 0.05) {
-    return { hours: Infinity, blocker: netI < 0 ? '當前在放電' : '當前無充電電流' };
-  }
-
-  // 容量
-  const capAh = dev.batCapacityAh || 100;
-  const usable = dev.batUsableRatio || 0.9;
-  const usableAh = capAh * usable;
-
-  // 当前剩余可充电的容量(Ah) = usableAh × (100% - pct%)
-  const remainingAh = usableAh * (1 - pct / 100);
-  const hours = remainingAh / netI;
-  return { hours, blocker: null, alreadyFull: false, netI, remainingAh };
-}
-
-/**
- * 計算當前負載下,電池能撐多久(到 0%/告警閾值)。
- * 假設沒有 PV 輸入(夜晚場景)。
- */
-function predictTimeToEmpty(dev, reading) {
-  if (!reading) return null;
-  const pct = batteryPct(dev, reading.batVoltage);
-  if (pct === null) return null;
-
-  // 净电流(放电时为负)
-  const netI = reading.batCurrent;
-  // 純放電負載: 用當前負載電流(忽略 PV 已被內部抵銷)
-  // 如果当前在充电,我们假設 PV 突然消失後負載電流不变
-  const dischargeI = Math.max(reading.loadCurrent || 0, -netI);
-  if (dischargeI <= 0.05) {
-    return { hours: Infinity, blocker: '當前無負載' };
-  }
-
-  const capAh = dev.batCapacityAh || 100;
-  const usable = dev.batUsableRatio || 0.9;
-  const usableAh = capAh * usable;
-  const remainingAh = usableAh * (pct / 100);
-  const hours = remainingAh / dischargeI;
-  return { hours, blocker: null, dischargeI, remainingAh };
-}
-
 // 即時資料按時間保留，避免 3 秒輪詢時 720 點只覆蓋 36 分鐘。
 function appendHistoryPoint(deviceId, point) {
   const hist = State.history[deviceId] || (State.history[deviceId] = []);
@@ -3890,20 +3837,33 @@ function appendHistoryPoint(deviceId, point) {
   if (hist.length > HISTORY_MAX) hist.splice(0, hist.length - HISTORY_MAX);
 }
 
-// 每個站點快取最近 24 小時的 CSV；同時開啟面板時共用一次請求。
+// 只用已保存的樣本，避免瀏覽器開啟時間或當前讀值改變昨天的日用電。
+function historicalDailyLoad(deviceId, rows, now) {
+  const complete = buildDailyEnergySeries(deviceId, rows, 31, now, false)
+    .slice(0, -1)
+    .filter(day => day.loadCoveredMs === ENERGY_DAY_MS && Number.isFinite(day.loadWh))
+    .slice(-PREDICTION_LOAD_DAYS);
+  if (!complete.length) return null;
+  const wh = complete.reduce((sum, day) => sum + day.loadWh, 0) / complete.length;
+  return Number.isFinite(wh) ? { wh, dates: complete.map(day => day.date) } : null;
+}
+
+// 與圖表共用 CSV，每輪只統計一次完整日，另保留最近 24 小時的發電樣本。
 async function loadPredictionHistory(deviceId) {
   const cache = _predictionHistoryCache[deviceId] ||
     (_predictionHistoryCache[deviceId] = { points: [], loadedAt: null, attemptedAt: null, pending: null });
   if (cache.pending) return cache.pending;
   const now = Date.now();
-  if (cache.loadedAt !== null && now - cache.loadedAt < PREDICTION_HISTORY_REFRESH_MS) return cache.points;
-  if (cache.attemptedAt !== null && now - cache.attemptedAt < 30000) return cache.points;
+  const day = hkEnergyDateKey(now);
+  if (cache.day === day && cache.loadedAt !== null && now - cache.loadedAt < PREDICTION_HISTORY_REFRESH_MS) return cache.points;
+  if (cache.attemptedAt !== null && hkEnergyDateKey(cache.attemptedAt) === day && now - cache.attemptedAt < 30000) return cache.points;
   cache.attemptedAt = now;
   cache.pending = (async () => {
     try {
-      const result = await (recentChartHistory(deviceId) || fetchLog(deviceId, 50000, now - HISTORY_WINDOW_MS));
-      if (!result.success) throw new Error(result.error || 'CSV fetch failed');
-      cache.points = (result.rows || []).filter(row => Number(row.timestamp_ms) >= now - HISTORY_WINDOW_MS).map(csvRowToPoint);
+      const { rows } = await loadChartHistory(deviceId);
+      cache.load = historicalDailyLoad(deviceId, rows, now);
+      cache.points = rows.filter(row => Number(row.timestamp_ms) >= now - HISTORY_WINDOW_MS).map(csvRowToPoint);
+      cache.day = day;
       cache.loadedAt = Date.now();
     } catch (e) {
       console.warn('Prediction history fetch failed:', e.message);
@@ -3914,26 +3874,24 @@ async function loadPredictionHistory(deviceId) {
 }
 
 // 面板保持開啟時亦會更新，讓新站點累積足夠資料後自動啟用預測。
-function refreshVisiblePrediction(dev, reading) {
+function refreshVisiblePrediction(dev) {
   if (State.openDrawerDevice !== dev.id) return;
   const visible = document.body.getAttribute('data-view') === 'device' ||
     document.getElementById('drawer')?.classList.contains('show');
   const mount = visible && _findPredictionMount();
   if (mount && mount.dataset.deviceId === dev.id &&
       Date.now() - Number(mount.dataset.refreshedAt || 0) >= 60000) {
-    renderPredictionPanel(dev, reading);
+    renderPredictionPanel(dev);
   }
 }
 
-/** 合併 CSV 與即時樣本，按有效時間加權；不把密集的即時點當成較多小時。 */
-function calcDailyEnergyBalance(deviceId) {
-  const now = Date.now();
+/** 只用近 24 小時的發電量作天氣調整，與歷史日用電分開計算。 */
+function calcRecentGeneration(deviceId, now = Date.now()) {
   const cutoff = now - HISTORY_WINDOW_MS;
   const byTime = new Map();
   const addPoint = (point) => {
     if (Number.isFinite(point.t) && point.t >= cutoff && point.t <= now &&
-        Number.isFinite(point.pvP) && point.pvP >= 0 &&
-        Number.isFinite(point.loadP) && point.loadP >= 0) {
+        Number.isFinite(point.pvP) && point.pvP >= 0) {
       byTime.set(point.t, point);
     }
   };
@@ -3942,99 +3900,32 @@ function calcDailyEnergyBalance(deviceId) {
   const recent = Array.from(byTime.values()).sort((a, b) => a.t - b.t);
   if (recent.length < 3) return null;
 
-  let coveredMs = 0, pvWms = 0, loadWms = 0;
+  let coveredMs = 0, pvWms = 0;
   for (let i = 1; i < recent.length; i++) {
     const prev = recent[i - 1], point = recent[i];
     const dt = point.t - prev.t;
     if (dt <= 0 || dt > PREDICTION_MAX_GAP_MS) continue;
     coveredMs += dt;
     pvWms += (prev.pvP + point.pvP) / 2 * dt;
-    loadWms += (prev.loadP + point.loadP) / 2 * dt;
   }
   if (coveredMs < 60 * 60 * 1000) return null;
   const avgPvW = pvWms / coveredMs;
-  const avgLoadW = loadWms / coveredMs;
+  if (!Number.isFinite(avgPvW * 24)) return null;
   return {
     avgPvW,
-    avgLoadW,
-    netDailyWh: (avgPvW - avgLoadW) * 24,
     sampledHours: coveredMs / 3600000,
   };
 }
 
-function renderEnergyBalance(energy) {
-  if (!energy) return '最近 24 小時內的有效歷史不足 1 小時，數據累積後會自動更新';
-  return `最近 24 小時內 · 有效 ${fmt(energy.sampledHours, 1)} 小時 ·
-    平均發電 <b style="color:var(--solar)">${fmt(energy.avgPvW, 0)} W</b> ·
-    平均負載 <b style="color:var(--load)">${fmt(energy.avgLoadW, 0)} W</b> ·
-    估算日淨能量 <b style="color:${energy.netDailyWh >= 0 ? 'var(--battery)' : 'var(--danger)'}">
-      ${energy.netDailyWh >= 0 ? '+' : ''}${Math.round(energy.netDailyWh).toLocaleString('en')} Wh/日</b>`;
-}
-
-/**
- * 預測未來 3 天陰天斷電風險:
- *   - 基於歷史日均負載 + 天氣云量打折 PV
- *   - 模擬電量逐日变化
- */
-function predictRainyRisk(dev, reading, weather) {
-  if (!reading || !weather || !weather.forecast || weather.forecast.length === 0) return null;
-  const pct = batteryPct(dev, reading.batVoltage);
-  if (pct === null) return null;
-
-  const capAh = dev.batCapacityAh || 100;
-  const usable = dev.batUsableRatio || 0.9;
-  const usableAh = capAh * usable;
-  // 当前可用电量 (Ah)
-  let availAh = usableAh * (pct / 100);
-
-  const energy = calcDailyEnergyBalance(dev.id);
-  if (!energy) return { insufficient: '最近 24 小時內的有效歷史不足 1 小時，暫未能計算斷電風險' };
-
-  // 估算 12V 系统等效 Ah/天: P_avg * 24h / Vbat
-  const vBat = reading.batVoltage || 12;
-
-  // 每天的 PV 折扣: cloud_cover_mean 0=全晴(100%), 100=全阴(20%)
-  const pvFactor = (cloud) => {
-    if (cloud === null || cloud === undefined) return 1.0;
-    // 简单线性: 0% 云 → 100%, 100% 云 → 20%
-    return Math.max(0.2, 1 - cloud * 0.008);
-  };
-
-  const days = [];
-  for (let i = 0; i < Math.min(3, weather.forecast.length); i++) {
-    const day = weather.forecast[i];
-    const factor = pvFactor(day.cloud_cover_mean);
-    const pvAhThisDay   = (energy.avgPvW * factor) * 24 / vBat;
-    const loadAhThisDay = energy.avgLoadW * 24 / vBat;
-    const deltaAh = pvAhThisDay - loadAhThisDay;
-    availAh += deltaAh;
-    const pctEnd = clamp((availAh / usableAh) * 100, 0, 100);
-    days.push({
-      date: day.date,
-      cloud: day.cloud_cover_mean,
-      label: day.weather_label,
-      quality: day.solar_quality,
-      pvFactor: factor,
-      deltaAh,
-      pctEnd,
-      depleted: availAh <= 0,
-    });
-    if (availAh <= 0) {
-      // 後續日不再模擬,標記為已斷電
-      availAh = 0;
-    }
-  }
-
-  const anyDepleted = days.some(d => d.depleted);
-  const lowestPct = Math.min(...days.map(d => d.pctEnd));
-
-  return {
-    days,
-    anyDepleted,
-    lowestPct,
-    risk: anyDepleted ? 'high' : (lowestPct < 25 ? 'medium' : 'low'),
-    energy,
-  };
+function renderEnergyBalance(row) {
+  const { energy, dailyLoad } = row;
+  const source = dailyLoad ? dailyLoadLabel(dailyLoad) + ' · ' + dailyLoadSource(dailyLoad) + '<br>' : '';
+  if (!energy) return source + '最近 24 小時內的有效歷史不足 1 小時，數據累積後會自動更新';
+  const generation = '最近 24 小時內 · 有效 ' + fmt(energy.sampledHours, 1) + ' 小時 · 平均發電 ' +
+    predictionValue(energy.avgPvW, 1, ' W');
+  if (energy.sampledHours < 20 || !dailyLoad?.wh) return source + generation;
+  const net = energy.avgPvW * 24 - dailyLoad.wh;
+  return source + generation + ' · 未計天氣的日淨能量 ' + predictionValue(net, 0, ' Wh/日');
 }
 
 /**
@@ -4045,8 +3936,8 @@ function fmtHours(h) {
   if (h === Infinity) return '∞';
   if (h < 1) return `${Math.round(h * 60)} 分`;
   if (h < 24) return `${h.toFixed(1)} 小時`;
-  const days = Math.floor(h / 24);
-  const remH = Math.round(h % 24);
+  const days = Math.floor(Math.round(h) / 24);
+  const remH = Math.round(h) % 24;
   return remH > 0 ? `${days} 天 ${remH} 小時` : `${days} 天`;
 }
 
@@ -4071,25 +3962,30 @@ async function fetchWeather(dev) {
   }
 }
 
-/**
- * 渲染詳情面板的智能預測區
- */
-async function renderPredictionPanel(dev, reading) {
+// 詳情、摺疊摘要及報表共用 buildStationPrediction，避免不同頁面使用不同日界或負載。
+async function renderPredictionPanel(dev) {
   const mount = _findPredictionMount();
-  const status = document.getElementById('predictionStatus');
   if (!mount) return;
   const requestToken = Symbol('prediction');
   mount._predictionRequest = requestToken;
   mount.dataset.deviceId = dev.id;
   mount.dataset.refreshedAt = String(Date.now());
   const isCurrent = () => mount.isConnected && mount._predictionRequest === requestToken;
+  const status = document.getElementById('predictionStatus');
+  const summary = mount.closest?.('#dvPredCollapse')?.querySelector('.dv-pred-summary');
+  const weatherPromise = fetchWeather(dev);
+  if (status) status.textContent = '讀取歷史用電及天氣中…';
+  await loadPredictionHistory(dev.id);
+  if (!isCurrent()) return;
 
-  const pct = batteryPct(dev, reading.batVoltage);
-  const toFull  = predictTimeToFull(dev, reading);
-  const toEmpty = predictTimeToEmpty(dev, reading);
-  const energy  = calcDailyEnergyBalance(dev.id);
-
-  // 卡片样式生成器
+  const row = buildStationPrediction(dev);
+  const { pct, autonomy, chargeHours, chargeNote, dailyLoad } = row;
+  const charge = chargeHours === null ? chargeNote : chargeHours === 0 ? '已充滿' : fmtHours(chargeHours);
+  const remaining = predictionValue(pct, 0, '%');
+  const emptyReason = !row.fresh ? row.statusLabel : !dailyLoad ? '未有完整日用電紀錄' :
+    dailyLoad.wh === 0 ? '日均用電為零，請核對紀錄' : '電池資料不足';
+  const runtime = autonomy === null ? emptyReason : fmtHours(autonomy);
+  if (summary) summary.textContent = remaining + ' · ' + (chargeHours > 0 ? '充滿還需 ' : '') + charge + ' · 無發電續航 ' + runtime;
   const card = (title, value, sub, color, icon) => `
     <div class="pred-card">
       <div class="pred-card-head">
@@ -4097,138 +3993,58 @@ async function renderPredictionPanel(dev, reading) {
         <span class="pred-title">${title}</span>
       </div>
       <div class="pred-value" style="color:${color}">${value}</div>
-      ${sub ? `<div class="pred-sub">${sub}</div>` : ''}
-    </div>
-  `;
-
-  // 1. 充满还要多久
-  let fillCard = '';
-  if (toFull && toFull.alreadyFull) {
-    fillCard = card('已充滿', '✓ 100%', '電池已達上限', 'var(--battery)', '🔋');
-  } else if (toFull && toFull.blocker) {
-    fillCard = card('充滿時間', '—', toFull.blocker, 'var(--text-3)', '⏳');
-  } else if (toFull) {
-    const sub = `當前 +${fmt(toFull.netI, 2)}A · 需充 ${fmt(toFull.remainingAh, 1)} Ah`;
-    fillCard = card('充滿還需', fmtHours(toFull.hours), sub, 'var(--solar)', '⏳');
-  }
-
-  // 2. 续航多久
-  let emptyCard = '';
-  if (toEmpty && toEmpty.blocker) {
-    emptyCard = card('續航時間', '—', toEmpty.blocker, 'var(--text-3)', '⏱');
-  } else if (toEmpty) {
-    const sub = `當前負載 ${fmt(toEmpty.dischargeI, 2)}A · 可用 ${fmt(toEmpty.remainingAh, 1)} Ah`;
-    const c = toEmpty.hours < 4 ? 'var(--danger)' : toEmpty.hours < 12 ? 'var(--warn)' : 'var(--battery)';
-    emptyCard = card('續航時間', fmtHours(toEmpty.hours), sub, c, '⏱');
-  }
-
-  // 3. 当前电量摘要
-  const capAh = dev.batCapacityAh || 100;
-  const usable = dev.batUsableRatio || 0.9;
-  const availAh = (capAh * usable * (pct / 100));
-  const summaryCard = card(
-    '當前剩餘',
-    `${Math.round(pct)}%`,
-    `${fmt(availAh, 1)} / ${fmt(capAh * usable, 0)} Ah 可用`,
-    pct < 30 ? 'var(--danger)' : pct < 60 ? 'var(--warn)' : 'var(--battery)',
-    '🔋'
-  );
-
-  // 先渲染前 3 个,天气另外加载
+      <div class="pred-sub">${sub}</div>
+    </div>`;
+  const muted = 'var(--text-3)';
+  const summaryCard = card('當前剩餘', remaining, '可用 ' + predictionValue(row.availableWh, 0, ' Wh'),
+    pct === null ? muted : pct < 30 ? 'var(--danger)' : pct < 60 ? 'var(--warn)' : 'var(--battery)', '🔋');
+  const fillCard = card('充滿還需', chargeHours === null ? '—' : charge, chargeNote,
+    chargeHours === null ? muted : chargeHours === 0 ? 'var(--battery)' : 'var(--solar)', '⏳');
+  const emptyCard = card('無發電續航', autonomy === null ? '—' : runtime,
+    autonomy === null ? emptyReason : dailyLoadLabel(dailyLoad),
+    autonomy === null ? muted : autonomy < 4 ? 'var(--danger)' : autonomy < 12 ? 'var(--warn)' : 'var(--battery)', '⏱');
   mount.innerHTML = `
-    <div class="pred-grid">
-      ${summaryCard}
-      ${fillCard}
-      ${emptyCard}
-    </div>
+    <div class="pred-grid">${summaryCard}${fillCard}${emptyCard}</div>
     <div id="predictionWeatherMount"></div>
-    <div class="pred-energy" id="predictionEnergyMount">${renderEnergyBalance(energy)}</div>
-  `;
-  const weatherMount = mount.querySelector('#predictionWeatherMount');
-  const energyMount = mount.querySelector('#predictionEnergyMount');
-  const historyPromise = loadPredictionHistory(dev.id).then(() => {
-    if (isCurrent()) energyMount.innerHTML = renderEnergyBalance(calcDailyEnergyBalance(dev.id));
-  });
-
-  // 异步加载天气 + 风险预测
-  if (!dev.lat || !dev.lon) {
-    weatherMount.innerHTML = `
-      <div class="pred-weather-empty">
-        ⚠ 未設置站點經緯度,無法預測陰天風險。請在設置中填入經緯度。
-      </div>
-    `;
-    if (status) status.textContent = '部分功能未啟用';
-    return;
-  }
-
-  if (status) status.textContent = '加載天氣中…';
-  const [forecast] = await Promise.all([fetchWeather(dev), historyPromise]);
+    <div class="pred-energy" id="predictionEnergyMount">${renderEnergyBalance(row)}</div>`;
+  await weatherPromise;
   if (!isCurrent()) return;
-  if (!forecast) {
-    weatherMount.innerHTML = `
-      <div class="pred-weather-empty">
-        ⚠ 天氣數據獲取失敗 (網絡或 bridge 不支持)
-      </div>
-    `;
-    if (status) status.textContent = '天氣加載失敗';
-    return;
-  }
-
-  if (status) status.textContent = `${forecast.length} 天預報已加載`;
-  const risk = predictRainyRisk(dev, reading, { forecast });
-  weatherMount.innerHTML = renderWeatherRisk(risk, forecast);
+  const result = buildStationPrediction(dev);
+  const weatherMount = mount.querySelector('#predictionWeatherMount');
+  if (status) status.textContent = result.forecast.length ? '已更新' : '未取得預報';
+  weatherMount.innerHTML = renderWeatherRisk(result);
 }
 
-function renderWeatherRisk(risk, forecast) {
-  if (!risk || risk.insufficient) {
-    return `
-      <div class="pred-weather">
-        <div class="pred-weather-head">未來 ${forecast.length} 天天氣</div>
-        <div class="pred-weather-days">
-          ${forecast.map(d => renderWeatherDay(d, null)).join('')}
-        </div>
-        <div class="pred-weather-empty" style="margin-top:10px">
-          ⚠ ${risk ? risk.insufficient : '無法計算斷電風險'}
-        </div>
-      </div>
-    `;
-  }
-
-  const riskBadge = {
-    'low':    `<span class="risk-badge ok">✓ 風險低</span>`,
-    'medium': `<span class="risk-badge warn">⚠ 風險中等 · 最低剩餘 ${Math.round(risk.lowestPct)}%</span>`,
-    'high':   `<span class="risk-badge danger">⛔ 風險高 · 可能斷電!</span>`,
-  }[risk.risk];
-
+function renderWeatherRisk(row) {
+  const badgeClass = {low:'ok', medium:'warn', high:'danger'}[row.status] || 'warn';
+  const details = row.days.length ?
+    '明日起按預報雲量折減發電，每日扣除 ' + predictionValue(row.dailyLoad.wh, 1, ' Wh') + '。' :
+    '暫無完整三日電量預測。';
   return `
     <div class="pred-weather">
       <div class="pred-weather-head">
         <span>3 天斷電風險預測</span>
-        ${riskBadge}
+        <span class="risk-badge ${badgeClass}">${row.statusLabel}</span>
       </div>
       <div class="pred-weather-days">
-        ${risk.days.map(d => renderWeatherDay(d, d)).join('')}
+        ${row.forecast.map(d => renderWeatherDay(d, row.days.find(day => day.date === d.date))).join('')}
       </div>
-      <div class="pred-weather-explain">
-        基於近 24h 日均 ${fmt(risk.energy.avgPvW, 0)}W 發電 / ${fmt(risk.energy.avgLoadW, 0)}W 負載,
-        按陰晴天氣折扣 PV 後逐日模擬
-      </div>
-    </div>
-  `;
+      <div class="pred-weather-explain">${details} ${row.notes.map(escapeHtml).join(' ')}</div>
+    </div>`;
 }
 
 function renderWeatherDay(forecastDay, riskDay) {
-  const cloud = forecastDay.cloud_cover_mean;
-  const quality = forecastDay.solar_quality;
+  const cloud = predictionNumber(forecastDay.cloud_cover_mean);
+  const quality = ['good', 'fair', 'poor'].includes(forecastDay.solar_quality) ? forecastDay.solar_quality : 'fair';
   const colorMap = { good: 'var(--battery)', fair: 'var(--warn)', poor: 'var(--danger)' };
   const iconMap = { good: '☀', fair: '⛅', poor: '☁' };
   const date = new Date(forecastDay.date);
-  const dayLabel = ['日','一','二','三','四','五','六'][date.getDay()];
+  const dayLabel = ['日','一','二','三','四','五','六'][date.getUTCDay()];
   return `
     <div class="weather-day ${quality}">
-      <div class="wd-date">${date.getMonth()+1}/${date.getDate()} 週${dayLabel}</div>
+      <div class="wd-date">${date.getUTCMonth()+1}/${date.getUTCDate()} 週${dayLabel}</div>
       <div class="wd-icon" style="color:${colorMap[quality]}">${iconMap[quality]}</div>
-      <div class="wd-label">${forecastDay.weather_label || '—'}</div>
+      <div class="wd-label">${escapeHtml(forecastDay.weather_label || '—')}</div>
       <div class="wd-cloud">雲量 ${cloud !== null ? cloud + '%' : '—'}</div>
       ${riskDay ? `
         <div class="wd-pct" style="color:${riskDay.pctEnd < 25 ? 'var(--danger)' : riskDay.pctEnd < 50 ? 'var(--warn)' : 'var(--battery)'}">
@@ -5490,22 +5306,7 @@ function renderDeviceView(deviceId) {
     return;
   }
 
-  // 计算预测摘要(供折叠摘要行使用)
   const pct = batteryPct(dev, r.batVoltage);
-  const toFull = predictTimeToFull(dev, r);
-  const toEmpty = predictTimeToEmpty(dev, r);
-  let summaryParts = [];
-  summaryParts.push(`<span style="color:${pct < 30 ? 'var(--danger)' : pct < 60 ? 'var(--warn)' : 'var(--battery)'}">${Math.round(pct || 0)}%</span>`);
-  if (toFull) {
-    if (toFull.alreadyFull) summaryParts.push('已充滿');
-    else if (toFull.blocker) summaryParts.push(`充滿: ${toFull.blocker}`);
-    else summaryParts.push(`充滿 ${fmtHours(toFull.hours)}`);
-  }
-  if (toEmpty) {
-    if (toEmpty.blocker) summaryParts.push(`續航: ${toEmpty.blocker}`);
-    else summaryParts.push(`續航 ${fmtHours(toEmpty.hours)}`);
-  }
-
   // 充电状态
   let stageLabel = r.stage || '—';
   let stageColor = 'var(--text-1)';
@@ -5519,7 +5320,7 @@ function renderDeviceView(deviceId) {
     <details class="dv-pred-collapse" id="dvPredCollapse">
       <summary>
         <span class="dv-pred-title">⚡ 智能預測</span>
-        <span class="dv-pred-summary">${summaryParts.join(' · ')}</span>
+        <span class="dv-pred-summary">讀取歷史用電中…</span>
         <span class="dv-collapse-arrow">▾</span>
       </summary>
       <div class="dv-pred-content" id="dvPredContent">
@@ -5670,7 +5471,7 @@ function renderDeviceView(deviceId) {
 
   // 先開始共用歷史讀取，預測、圖表和記錄總數可共用同一個請求。
   initDailyEnergyChart(deviceId);
-  renderPredictionPanel(dev, r);
+  renderPredictionPanel(dev);
 
   // 初始化历史走势图
   State.openDrawerDevice = deviceId;
@@ -5746,7 +5547,8 @@ function loadChartHistory(deviceId) {
   const existing = recentChartHistory(deviceId);
   if (existing) return existing;
   const started = Date.now();
-  const since = started - 30 * ENERGY_DAY_MS - DAILY_ENERGY_MAX_GAP_MS;
+  const midnight = Date.parse(hkEnergyDateKey(started) + 'T00:00:00+08:00');
+  const since = midnight - 30 * ENERGY_DAY_MS - DAILY_ENERGY_MAX_GAP_MS;
   const url = '/api/log_get?deviceId=' + encodeURIComponent(deviceId) +
     '&limit=50000&since=' + since + '&view=chart';
   const entry = { started, day: hkEnergyDateKey(started) };
@@ -5800,7 +5602,7 @@ function energyNumber(value) {
   return Number.isFinite(number) ? number : null;
 }
 
-function buildDailyEnergySeries(deviceId, rows, days, now = Date.now()) {
+function buildDailyEnergySeries(deviceId, rows, days, now = Date.now(), includeLive = true) {
   const today = hkEnergyDateKey(now);
   const todayStart = Date.parse(today + 'T00:00:00+08:00');
   const dayCount = Math.max(1, Math.min(90, Math.floor(Number(days)) || 7));
@@ -5825,10 +5627,12 @@ function buildDailyEnergySeries(deviceId, rows, days, now = Date.now()) {
   };
   // 相同時間只計一次；缺失欄位不會覆蓋另一來源的有效讀值。
   for (const row of rows) add(row.timestamp_ms, row.pv_power_w, row.load_power_w);
-  for (const point of State.history[deviceId] || []) add(point.t, point.pvP, point.loadP);
-  const data = State.data[deviceId];
-  if (data?.lastReading && data.lastUpdate) {
-    add(data.lastUpdate, data.lastReading.pvPower, data.lastReading.loadPower);
+  if (includeLive) {
+    for (const point of State.history[deviceId] || []) add(point.t, point.pvP, point.loadP);
+    const data = State.data[deviceId];
+    if (data?.lastReading && data.lastUpdate) {
+      add(data.lastUpdate, data.lastReading.pvPower, data.lastReading.loadPower);
+    }
   }
   const points = Array.from(samples.values()).sort((a, b) => a.t - b.t);
   for (let i = 1; i < points.length; i++) {
@@ -6160,8 +5964,7 @@ function openDrawer(deviceId) {
 
     // 初始化历史图表
     initDrawerChart();
-    // 立即渲染预测面板 (基于当前数据)
-    renderPredictionPanel(dev, r);
+    renderPredictionPanel(dev);
     // 时间范围切换
     const histRange = document.getElementById('histRange');
     if (histRange) {
@@ -7852,7 +7655,13 @@ async function fetchPredictionJson(url) {
   } finally { if(timer!==null)clearTimeout(timer); }
 }
 const PredictionOverview = { pending:null, rows:[], generatedAt:null, loading:false, timer:null, generation:0, filter:'all', query:'', expandedId:null };
-const PREDICTION_METHOD = '電量按電壓範圍估算；無太陽能續航按當前負載。三日情景由香港時間明日起計，先扣除今天餘下時段的平均負載、不計餘下發電，再以近24小時平均發電按預報雲量折減（0%雲=100%、100%雲=20%），逐日扣除平均用電並限制於電池可用容量；屬偏保守日尺度估算，不能判定日內斷電時刻。歷史有效覆蓋不足20小時、資料過期或缺失時不提供三日電量結論。未填電池可用比例時沿用原有90%預設，並在站點說明列明。日照時數不是峰值日照時數。';
+const PREDICTION_METHOD = '各站從過去 30 天的 CSV 選取最近 ' + PREDICTION_LOAD_DAYS + ' 個錄足 24 小時的香港曆日，按歷史圖表的功率積分方法計算每日用電，再取平均。排除今天及記錄不完整的日子，不足 ' + PREDICTION_LOAD_DAYS + ' 天時列出實際天數。無發電續航（天）＝目前可用電量（Wh）÷ 日均用電（Wh/日）。電量按電壓範圍估算，未填可用比例時用 90%。今天按剩餘時間比例扣除日均用電，不計餘下發電。明日起每日扣除相同日均用電，近 24 小時平均發電按預報雲量折減（0% 雲保留 100%，100% 雲保留 20%），儲電量以可用容量為上限。近 24 小時有效記錄不足 20 小時或天氣缺漏時不推算三日電量。充滿時間按當前淨充電電流估算。日照時數並非峰值日照時數，日末電量無法判定日內斷電時刻。';
+function dailyLoadLabel(load) {
+  return load ? '日均用電 ' + predictionValue(load.wh, 1, ' Wh') + '（' + load.dates.length + ' 天）' : '未有完整日用電紀錄';
+}
+function dailyLoadSource(load) {
+  return load ? '採用日期（香港）' + load.dates.join('、') : '';
+}
 function predictionNumber(value) { return typeof value === 'number' && Number.isFinite(value) ? value : null; }
 function predictionValue(value, digits=1, unit='') { return predictionNumber(value) === null ? '—' : value.toLocaleString('zh-HK', {maximumFractionDigits:digits}) + unit; }
 function predictionDate(ts) { return new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Hong_Kong',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(ts)); }
@@ -7871,10 +7680,15 @@ function buildStationPrediction(dev, now=Date.now()) {
   const cached=State.weather[dev.id], weatherFresh=cached && predictionNumber(cached.fetchedAt)!==null &&
     now-cached.fetchedAt>=0 && now-cached.fetchedAt<35*60000;
   const forecast=predictionWeatherDays(weatherFresh?cached.forecast:[],now);
+  const history=_predictionHistoryCache[dev.id];
+  const dailyLoad=history?.day===hkEnergyDateKey(now) ? history.load : null;
   const row={id:dev.id,name:dev.name||dev.id,enabled:dev.enabled!==false,fresh,updatedAt,
     status:dev.enabled===false?'disabled':fresh?'unknown':'offline',statusLabel:dev.enabled===false?'已停用':fresh?'資料不足':'離線／讀值過期',
     pct:null,voltage:null,capacityAh:predictionNumber(dev.batCapacityAh),autonomy:null,chargeHours:null,chargeNote:'未能估算',
-    energy:null,days:[],forecast,weatherAt:weatherFresh?cached.fetchedAt:null,lowestPct:null,notes:[],advice:[]};
+    dailyLoad,energy:null,days:[],forecast,weatherAt:weatherFresh?cached.fetchedAt:null,lowestPct:null,notes:[],advice:[]};
+  if(!dailyLoad)row.notes.push('過去 30 天沒有完整日用電紀錄，暫不推算續航及三日電量。');
+  else if(dailyLoad.wh===0)row.notes.push('完整日用電均為零，請核對負載記錄，暫不推算續航及三日電量。');
+  else if(dailyLoad.dates.length<PREDICTION_LOAD_DAYS)row.notes.push('僅有 '+dailyLoad.dates.length+' 天完整用電紀錄，估算供參考。');
   if(!fresh) { row.notes.push(dev.enabled===false?'站點已停用，未作供電推算。':'沒有新鮮的在線讀值，舊讀值不作目前供電推算。'); }
   const volts=predictionNumber(reading.batVoltage);
   const cap=predictionNumber(dev.batCapacityAh);
@@ -7887,33 +7701,29 @@ function buildStationPrediction(dev, now=Date.now()) {
     row.voltage=volts;
     if(batteryValid) {
       row.pct=clamp((volts-lo)/(hi-lo)*100,0,100);
-      const usableAh=cap*ratio, availableAh=usableAh*row.pct/100;
-      const net=predictionNumber(reading.batCurrent), load=predictionNumber(reading.loadCurrent);
-      const loadPower=predictionNumber(reading.loadPower);
-      const discharge=load!==null&&load>=0?Math.max(load,net===null?0:-net):
-        loadPower!==null&&loadPower>=0?Math.max(loadPower/volts,net===null?0:-net):net!==null&&net<0?-net:null;
-      if(discharge!==null && discharge>0.05) row.autonomy=availableAh/discharge;
-      else row.notes.push(discharge===null?'缺少負載讀值，未能估算續航。':'當前無明顯負載，未將續航標為無限。');
+      const usableAh=cap*ratio;
+      row.availableWh=usableAh*volts*(row.pct/100);
+      if(dailyLoad?.wh>0)row.autonomy=predictionNumber(row.availableWh/dailyLoad.wh*24);
+      const net=predictionNumber(reading.batCurrent);
       if(row.pct>=99) {row.chargeHours=0;row.chargeNote='已達電壓上限';}
       else if(net!==null&&net>0.05){row.chargeHours=usableAh*(1-row.pct/100)/net;row.chargeNote='按當前淨充電電流';}
       else row.chargeNote=net===null?'缺少淨充電電流':net<0?'當前在放電':'當前無充電電流';
     } else row.notes.push('缺少有效電池容量、可用比例、電壓範圍或電池讀值。');
   }
-  const energy=calcDailyEnergyBalance(dev.id);
-  if(energy && [energy.avgPvW,energy.avgLoadW,energy.sampledHours].every(v=>predictionNumber(v)!==null&&v>=0)) row.energy=Number.isFinite(energy.avgPvW*24)&&Number.isFinite(energy.avgLoadW*24)?{...energy}:null;
-  if(!row.energy || row.energy.sampledHours<20)row.notes.push('近24小時有效歷史不足20小時；仍可查看即時續航及天氣，三日電量暫不推算。');
+  row.energy=calcRecentGeneration(dev.id,now);
+  if(!row.energy || row.energy.sampledHours<20)row.notes.push('近24小時有效歷史不足20小時，暫不推算三日發電及電量。');
   if(!forecast.length)row.notes.push('未取得有效的未來天氣；請檢查站點經緯度或天氣連線。');
   const datesComplete=forecast.length===3 && forecast.every((d,i)=>d.date===predictionDate(now+(i+1)*86400000));
   const cloudsValid=forecast.every(d=>predictionNumber(d.cloud_cover_mean)!==null&&d.cloud_cover_mean>=0&&d.cloud_cover_mean<=100);
   if(forecast.length && (!datesComplete||!cloudsValid))row.notes.push('三日天氣日期或雲量缺漏，暫不作完整電量推算。');
-  if(fresh&&batteryValid&&row.energy&&row.energy.sampledHours>=20&&datesComplete&&cloudsValid) {
+  if(row.autonomy!==null&&row.energy&&row.energy.sampledHours>=20&&datesComplete&&cloudsValid) {
     const capacityWh=cap*ratio*volts;
     const midnight=Date.parse(predictionDate(now)+'T00:00:00+08:00')+86400000;
-    row.beforeTomorrowWh=capacityWh*row.pct/100-row.energy.avgLoadW*(midnight-now)/3600000;
+    row.beforeTomorrowWh=row.availableWh-dailyLoad.wh*((midnight-now)/ENERGY_DAY_MS);
     let available=clamp(row.beforeTomorrowWh,0,capacityWh);
     for(const day of forecast) {
       const factor=Math.max(.2,1-day.cloud_cover_mean*.008);
-      const pvWh=row.energy.avgPvW*24*factor, loadWh=row.energy.avgLoadW*24;
+      const pvWh=row.energy.avgPvW*24*factor, loadWh=dailyLoad.wh;
       const balance=available+pvWh-loadWh;
       available=clamp(balance,0,capacityWh);
       row.days.push({...day,pvWh,loadWh,netWh:pvWh-loadWh,pctEnd:available/capacityWh*100,depleted:balance<=0});
@@ -7958,10 +7768,11 @@ function predictionCardMarkup(row, report=false) {
   return '<article class="prediction-card prediction-'+row.status+'"><header><div><h2>'+escapeHtml(row.name)+'</h2>'+
     '<p class="prediction-muted">讀值 '+escapeHtml(predictionTimestamp(row.updatedAt))+'</p></div><span class="prediction-badge">'+row.statusLabel+'</span></header>'+
     '<div class="prediction-metrics"><div><span>電壓估算電量</span><b>'+predictionValue(row.pct,0,'%')+'</b><small>'+predictionValue(row.voltage,2,' V')+' · '+predictionValue(row.capacityAh,0,' Ah')+'</small></div>'+
-    '<div><span>無太陽能續航</span><b>'+(row.autonomy===null?'—':fmtHours(row.autonomy))+'</b><small>按目前負載</small></div>'+
+    '<div><span>無太陽能續航</span><b>'+(row.autonomy===null?'—':fmtHours(row.autonomy))+'</b><small>'+dailyLoadLabel(row.dailyLoad)+'</small></div>'+
     '<div><span>充滿還需</span><b>'+(row.chargeHours===null?'—':fmtHours(row.chargeHours))+'</b><small>'+escapeHtml(row.chargeNote)+'</small></div></div>'+
     '<p class="prediction-energy">近24h有效覆蓋 <b>'+predictionValue(energy?.sampledHours,1,' / 24h')+'</b>'+
-    (fullHistory?' · 估算發電 '+predictionValue(energy.avgPvW*24,0,' Wh/日')+' · 用電 '+predictionValue(energy.avgLoadW*24,0,' Wh/日'):' · 未推算完整日收支')+'</p>'+
+    (fullHistory?' · 估算發電 '+predictionValue(energy.avgPvW*24,0,' Wh/日'):' · 未推算日發電')+'</p>'+
+    '<p class="prediction-muted">'+dailyLoadSource(row.dailyLoad)+'</p>'+
     '<h3>未來三日天氣與電量情景</h3>'+predictionWeatherMarkup(row)+
     '<p class="prediction-muted">天氣更新 '+escapeHtml(predictionTimestamp(row.weatherAt))+' · Open-Meteo</p>'+
     (row.notes.length?'<ul class="prediction-notes">'+row.notes.map(n=>'<li>'+escapeHtml(n)+'</li>').join('')+'</ul>':'')+
@@ -7992,7 +7803,8 @@ function predictionRowMarkup(row, now=Date.now()) {
   return '<tr class="prediction-row prediction-'+row.status+'" data-prediction-row="'+encodedId+'">'+name+
     cell('<span class="prediction-badge">'+escapeHtml(row.statusLabel)+'</span>')+
     cell('<strong class="prediction-number">'+predictionValue(pct,0,'%')+'</strong>'+meter)+
-    cell(row.autonomy===null?'—':escapeHtml(fmtHours(row.autonomy)))+
+    cell((row.autonomy===null?'—':escapeHtml(fmtHours(row.autonomy)))+
+      '<small title="'+dailyLoadLabel(row.dailyLoad)+'">'+(row.dailyLoad?predictionValue(row.dailyLoad.wh,0,' Wh/日'):'未有完整紀錄')+'</small>')+
     cell('<span title="'+escapeHtml(row.chargeNote)+'">'+escapeHtml(charge)+'</span>')+
     cell(weather)+cell(future)+
     cell('<button type="button" class="prediction-toggle" data-prediction-toggle="'+encodedId+'" aria-expanded="'+open+'" aria-controls="'+detailId+'" aria-label="'+(open?'收合':'展開')+escapeHtml(row.name)+'詳情">'+(open?'收合':'展開')+'</button>')+
@@ -8003,8 +7815,10 @@ function predictionExpandedMarkup(row) {
   return '<div class="prediction-expanded-grid"><div>'+predictionWeatherMarkup(row)+
     '<p class="prediction-muted">Open-Meteo · 天氣更新 '+escapeHtml(predictionTimestamp(row.weatherAt))+'</p></div>'+
     '<div class="prediction-expanded-summary"><h2>供電分析及建議</h2><p>電壓 '+predictionValue(row.voltage,2,' V')+' · 電池 '+predictionValue(row.capacityAh,0,' Ah')+'</p>'+
-    '<p>近24h有效歷史 '+predictionValue(energy?.sampledHours,1,' / 24h')+'</p>'+
-    (fullHistory?'<p>估算日發電 '+predictionValue(energy.avgPvW*24,0,' Wh')+' · 日用電 '+predictionValue(energy.avgLoadW*24,0,' Wh')+'</p>':'')+
+    '<p>目前可用電量 '+predictionValue(row.availableWh,0,' Wh')+' · '+dailyLoadLabel(row.dailyLoad)+'</p>'+
+    '<p class="prediction-muted">'+dailyLoadSource(row.dailyLoad)+'</p>'+
+    '<p>近24h有效歷史 '+predictionValue(energy?.sampledHours,1,' / 24h')+
+    (fullHistory?' · 估算日發電 '+predictionValue(energy.avgPvW*24,0,' Wh'):'')+'</p>'+
     '<div class="prediction-advice">'+row.advice.map(escapeHtml).join('<br>')+'</div>'+
     (row.notes.length?'<ul class="prediction-notes">'+row.notes.map(note=>'<li>'+escapeHtml(note)+'</li>').join('')+'</ul>':'')+
     '<a class="prediction-detail" href="#/device/'+encodeURIComponent(row.id)+'">查看站點詳情 →</a></div></div>';
@@ -8083,12 +7897,13 @@ function predictionCsvCell(value) {
 function predictionCsv(snapshot) {
   const rows=[['智能預測報表','香港時間',predictionTimestamp(snapshot.generatedAt)],
     ['估算方法',snapshot.method],
-    ['站點','狀態','讀值時間(HKT)','電壓(V)','電壓估算電量(%)','電池容量(Ah)','無太陽能續航(h)','充滿還需(h)','充電說明','近24h有效覆蓋(h)','估算日發電(Wh)','估算日用電(Wh)','預報日期','天氣','雲量(%)','日照(h)','降雨(mm)','最低溫(°C)','最高溫(°C)','日末估算電量(%)','情景發電(Wh)','情景用電(Wh)','情景淨能量(Wh)','資料說明','建議','天氣更新(HKT)']];
+    ['站點','狀態','讀值時間(HKT)','電壓(V)','電壓估算電量(%)','電池容量(Ah)','無太陽能續航(h)','充滿還需(h)','充電說明','近24h有效覆蓋(h)','估算日發電(Wh)','歷史日均用電(Wh/日)','預報日期','天氣','雲量(%)','日照(h)','降雨(mm)','最低溫(°C)','最高溫(°C)','日末估算電量(%)','情景發電(Wh)','情景用電(Wh)','情景淨能量(Wh)','資料說明','建議','天氣更新(HKT)','用電樣本天數','採用日期(HKT)','目前可用電量(Wh)']];
   for(const row of snapshot.rows)for(const day of row.forecast.length?row.forecast:[{}]){
     const sim=row.days.find(d=>d.date===day.date), energy=row.energy, valid=energy&&energy.sampledHours>=20;
     rows.push([row.name,row.statusLabel,predictionTimestamp(row.updatedAt),row.voltage,row.pct,row.capacityAh,row.autonomy,row.chargeHours,row.chargeNote,
-      energy?.sampledHours,valid?energy.avgPvW*24:null,valid?energy.avgLoadW*24:null,day.date,day.weather_label,day.cloud_cover_mean,day.sunshine_hours,day.precipitation_mm,
-      day.temp_min,day.temp_max,sim?.pctEnd,sim?.pvWh,sim?.loadWh,sim?.netWh,row.notes.join('；'),row.advice.join('；'),predictionTimestamp(row.weatherAt)]);
+      energy?.sampledHours,valid?energy.avgPvW*24:null,row.dailyLoad?.wh,day.date,day.weather_label,day.cloud_cover_mean,day.sunshine_hours,day.precipitation_mm,
+      day.temp_min,day.temp_max,sim?.pctEnd,sim?.pvWh,sim?.loadWh,sim?.netWh,row.notes.join('；'),row.advice.join('；'),predictionTimestamp(row.weatherAt),
+      row.dailyLoad?.dates.length??0,row.dailyLoad?.dates.join('、'),row.availableWh]);
   }
   return '\uFEFF'+rows.map(r=>r.map(predictionCsvCell).join(',')).join('\r\n');
 }

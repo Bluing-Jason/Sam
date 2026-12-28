@@ -1,6 +1,6 @@
 # Solar Monitoring Platform
 
-Version solar-v1.0.4, bridge 3.7.1. Multi-station monitoring for GE100B solar controllers, with a Python HTTP bridge and a single HTML frontend.
+Version solar-v1.0.5, bridge 3.7.1. Multi-station monitoring for GE100B solar controllers, with a Python HTTP bridge and a single HTML frontend.
 
 [繁體中文說明](README.md)
 
@@ -65,7 +65,7 @@ Python tests use isolated data and mocked SMTP. JavaScript tests use the built-i
 
 ```sh
 PYTHONUTF8=1 python3 -B -m unittest discover -s tests -p 'test_*.py'
-node --test tests/test_settings.cjs tests/test_prediction.cjs tests/test_daily_energy.cjs tests/test_recipients.cjs
+node --test tests/test_settings.cjs tests/test_prediction.cjs tests/test_daily_energy.cjs tests/test_recipients.cjs tests/test_prediction_overview.cjs
 ```
 
 In PowerShell, set `$env:PYTHONUTF8='1'` before Python tests and use python instead of python3.
@@ -75,7 +75,7 @@ In PowerShell, set `$env:PYTHONUTF8='1'` before Python tests and use python inst
 Use the Intelligent Forecast button or #/predictions for all configured stations. The page sorts high-risk stations first, supports search/status filters and refreshes analysis every minute.
 
 - Shows voltage-based battery estimates, no-solar autonomy, charging estimates, and three future days of cloud, sunshine duration, rain and temperature.
-- The three-day scenario requires fresh readings, valid battery settings, at least 20 valid hours in the last 24 hours and complete weather data. Available live estimates and weather remain visible when history is insufficient.
+- The three-day scenario requires fresh readings, valid battery settings, complete daily consumption records, at least 20 hours of generation data in the last 24 hours and complete weather data. No-solar autonomy remains available without weather or generation records.
 - The conservative scenario first deducts remaining-day average load without crediting remaining-day solar, then discounts historical average generation by forecast cloud cover for three complete Hong Kong calendar days. Stored energy is capped at usable battery capacity. It does not locate outages within a day or guarantee supply.
 - CSV exports include a UTF-8 BOM for Excel. The complete report is a self-contained HTML download. Print / PDF opens the report, whose Print button supports browser Save as PDF. Exports always contain all stations regardless of the current filter; no emails are sent. Reports contain station readings and should be handled accordingly.
 - Deploy matching bridge.py and solar_dashboard.html only, preserving all existing configuration and data.
@@ -91,3 +91,11 @@ The forecast page now shows one row per station and reuses the dashboard backgro
 Station details share one compact request covering 30 days plus 90 minutes for intervals crossing midnight. Switching between 7, 15 and 30 days incorporates current live readings. Each station's in-memory browser cache expires after 60 seconds, at Hong Kong midnight or after a successful CSV save in the page. A failed refresh keeps the previous chart visible and offers a retry.
 
 Bridge 3.7.1 supports the optional `view=chart` parameter on `/api/log_get`. Each entry in `samples` follows the order of `columns`. Default responses and full CSV downloads keep the existing format. Back up the installation, update bridge.py and solar_dashboard.html and restart the solar bridge service.
+
+## solar-v1.0.5 Station-specific daily consumption
+
+Each station averages its latest seven complete Hong Kong calendar days in the previous 30 days. Saved CSV load readings use the history chart's trapezoidal integration and midnight boundaries. Intervals over 90 minutes are skipped. Today and days with less than 24 hours of coverage are excluded. If one to six days qualify, the forecast shows the actual sample count. With no qualifying days or zero mean consumption, autonomy and three-day battery estimates are withheld. Low-voltage warnings remain active.
+
+No-solar runtime in hours equals remaining usable Wh divided by mean consumption in Wh/day, multiplied by 24. Remaining Wh uses battery capacity, usable fraction, voltage and estimated charge percentage. Consumption is prorated until midnight and deducted in full for each of the next three days. Instantaneous net charging current is used only for time to full. The overview, station details and reports share the calculation and identify the dates used.
+
+To upgrade from solar-v1.0.4, take a backup and replace only `solar_dashboard.html`. No service restart or changes to configuration or history are needed.
